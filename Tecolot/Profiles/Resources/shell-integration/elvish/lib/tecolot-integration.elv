@@ -93,6 +93,24 @@
   }
 
   defer {
+    if (has-env TECOLOT_RESUME_FILE) {
+      var file = $E:TECOLOT_RESUME_FILE
+      unset-env TECOLOT_RESUME_FILE
+      try {
+        var content = (slurp < $file)
+        (external rm) -f -- $file
+        var lines = [(str:split "\n" (str:trim-suffix $content "\n"))]
+        if (and (>= (count $lines) 3) (eq $lines[0] "v1")) {
+          var cwd = $lines[1]
+          var cmd = $lines[2..]
+          if (not-eq $cwd "") {
+            cd $cwd
+          }
+          (external $cmd[0]) (all $cmd[1..])
+        }
+      } catch _ {
+      }
+    }
     mark-prompt-start
   }
 

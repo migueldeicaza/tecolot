@@ -80,6 +80,21 @@ public struct RemoteSessionLaunch: Codable, Hashable, Sendable {
     /// Replaces this ended session: the bridge reads its durable state,
     /// starts the new session in its directory and replays its text.
     public var restoreSessionID: String?
+    /// Whether the remote helper injects `OSC7577_TOKEN` and tracks OSC 7577.
+    public var enableProgramResume: Bool?
+    /// Explicit opt-in to allow OSC 7577 when the remote helper runs as root.
+    public var allowRootProgramResume: Bool?
+    /// Explicit Mac-approved resume record. The remote bridge checks the user
+    /// and the remote directory before it runs the command.
+    public var approvedResume: ProgramResumeRecord?
+    /// True when the user clicked Resume in the Ask banner on an idle remote
+    /// shell after the durable state was already consumed.
+    public var userConfirmedResume: Bool?
+    /// Keeps the durable state on the remote host until the Ask banner resumes
+    /// or dismisses, so clicking Resume replays scrollback and verifies state.
+    public var preserveRestoreState: Bool?
+    /// Opt-in to allow OSC 7 directory fallback when resolving a resume cwd.
+    public var useOsc7ForResumeCwd: Bool?
 
     public init(
         command: String? = nil,
@@ -100,7 +115,13 @@ public struct RemoteSessionLaunch: Codable, Hashable, Sendable {
         kittyGraphicsStorageLimit: UInt32? = nil,
         kittyGraphicsLocalMedia: UInt8? = nil,
         restoreRows: Int? = nil,
-        restoreSessionID: String? = nil
+        restoreSessionID: String? = nil,
+        enableProgramResume: Bool? = nil,
+        allowRootProgramResume: Bool? = nil,
+        approvedResume: ProgramResumeRecord? = nil,
+        userConfirmedResume: Bool? = nil,
+        preserveRestoreState: Bool? = nil,
+        useOsc7ForResumeCwd: Bool? = nil
     ) {
         self.command = command
         self.environment = environment
@@ -121,6 +142,12 @@ public struct RemoteSessionLaunch: Codable, Hashable, Sendable {
         self.kittyGraphicsLocalMedia = kittyGraphicsLocalMedia
         self.restoreRows = restoreRows
         self.restoreSessionID = restoreSessionID
+        self.enableProgramResume = enableProgramResume
+        self.allowRootProgramResume = allowRootProgramResume
+        self.approvedResume = approvedResume
+        self.userConfirmedResume = userConfirmedResume
+        self.preserveRestoreState = preserveRestoreState
+        self.useOsc7ForResumeCwd = useOsc7ForResumeCwd
     }
 
     /// Where the shell starts. A directory that is gone becomes its nearest
@@ -149,9 +176,11 @@ public struct RemoteSessionLaunch: Codable, Hashable, Sendable {
     ) -> SessionLaunch {
         let shell = passwd.shell.isEmpty ? "/bin/sh" : passwd.shell
         let shellName = URL(fileURLWithPath: shell).lastPathComponent
-        let removed = Set(["SSH_TTY", "TERM", "PWD", "OLDPWD", "SHLVL", "_"])
+        let removed = Set(["SSH_TTY", "TERM", "PWD", "OLDPWD", "SHLVL", "_", "OSC7577_TOKEN", "TECOLOT_RESUME_FILE"])
         var values = bridgeEnvironment.filter {
-            !removed.contains($0.key) && !$0.key.hasPrefix("TECOLOT_BRIDGE_")
+            !removed.contains($0.key)
+                && !$0.key.hasPrefix("TECOLOT_BRIDGE_")
+                && !$0.key.hasPrefix("TECOLOT_RESUME_")
         }
         values["HOME"] = passwd.home
         values["USER"] = passwd.name
@@ -161,7 +190,11 @@ public struct RemoteSessionLaunch: Codable, Hashable, Sendable {
             guard let separator = entry.firstIndex(of: "="), separator != entry.startIndex else {
                 continue
             }
-            values[String(entry[..<separator])] = String(entry[entry.index(after: separator)...])
+            let name = String(entry[..<separator])
+            guard !ProgramResumeHandoff.isReservedEnvironmentVariable(name) else {
+                continue
+            }
+            values[name] = String(entry[entry.index(after: separator)...])
         }
         for name in unset {
             values.removeValue(forKey: name)
@@ -193,7 +226,9 @@ public struct RemoteSessionLaunch: Codable, Hashable, Sendable {
             kittyGraphicsStorageLimit: kittyGraphicsStorageLimit,
             kittyGraphicsLocalMedia: kittyGraphicsLocalMedia,
             stateDirectory: DurableStateDirectory.remoteDefault(home: passwd.home).url.path,
-            restoreRows: restoreRows
+            restoreRows: restoreRows,
+            enableProgramResume: enableProgramResume,
+            allowRootProgramResume: allowRootProgramResume
         )
     }
 }

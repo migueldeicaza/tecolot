@@ -18,6 +18,9 @@ enum SettingID: String, CaseIterable, Hashable {
     case generalStartupProfile
     case generalStartupGroups
     case generalRestoreRows
+    case generalProgramResume
+    case generalProgramResumeUseOsc7
+    case generalProgramResumeAllowRoot
     case generalSectionNewWindows
     case generalDefaultProfile
     case generalNewTabsCurrentDirectory
@@ -318,6 +321,18 @@ extension SettingID {
             return settingEntry(self, .general, in: .generalSectionStartup, "Restore rows when a saved session opens",
                            "Set how many rows of terminal text come back with a saved session.",
                            keywords: ["scrollback", "history", "restore text", "lines", "session restore"])
+        case .generalProgramResume:
+            return settingEntry(self, .general, in: .generalSectionStartup, "Program resume (OSC 7577)",
+                           "Choose whether programs that report a resume command ask before resuming, resume automatically when trusted, or are off.",
+                           keywords: ["osc 7577", "OSC7577_TOKEN", "resume", "restore programs", "trusted programs", "nvim", "claude"])
+        case .generalProgramResumeUseOsc7:
+            return settingEntry(self, .general, in: .generalSectionStartup, "Use shell working directory for program resume",
+                           "Allow falling back to the shell's OSC 7 directory when a program omits its working directory.",
+                           keywords: ["osc 7577", "osc 7", "cwd", "directory", "program resume"])
+        case .generalProgramResumeAllowRoot:
+            return settingEntry(self, .general, in: .generalSectionStartup, "Allow program resume as root",
+                           "Permit OSC 7577 token injection and resumption when running as root or with elevated privileges.",
+                           keywords: ["osc 7577", "root", "sudo", "elevated", "program resume"])
         case .generalSectionNewWindows:
             return sectionEntry(self, .general, "New windows and tabs",
                            "Choose the profile and working directory for new windows and tabs.",

@@ -133,8 +133,40 @@ fi
 _tecolot_executing=""
 _tecolot_last_reported_cwd=""
 
+function __tecolot_run_resume_handoff() {
+  if [[ -z "${TECOLOT_RESUME_FILE:-}" ]]; then
+    builtin return 0
+  fi
+  builtin local _file="$TECOLOT_RESUME_FILE"
+  builtin unset TECOLOT_RESUME_FILE
+  if [[ ! -r "$_file" ]]; then
+    builtin return 0
+  fi
+  builtin local _version="" _cwd="" _line=""
+  builtin local -a _cmd=()
+  {
+    IFS= builtin read -r _version || _version=""
+    IFS= builtin read -r _cwd || _cwd=""
+    while IFS= builtin read -r _line; do
+      _cmd+=("$_line")
+    done
+  } <"$_file"
+  builtin command -- rm -f -- "$_file" 2>/dev/null
+  if [[ "$_version" != "v1" || ${#_cmd[@]} -eq 0 ]]; then
+    builtin return 0
+  fi
+  if [[ -n "$_cwd" ]]; then
+    builtin cd -- "$_cwd" || builtin return 0
+  fi
+  builtin command -- "${_cmd[@]}"
+}
+
 function __tecolot_precmd() {
   local ret="$?"
+  if [[ -n "${TECOLOT_RESUME_FILE:-}" ]]; then
+    __tecolot_run_resume_handoff
+    ret="$?"
+  fi
   if test "$_tecolot_executing" != "0"; then
     _TECOLOT_SAVE_PS1="$PS1"
     _TECOLOT_SAVE_PS2="$PS2"

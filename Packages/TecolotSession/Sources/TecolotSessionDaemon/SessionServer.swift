@@ -165,12 +165,28 @@ public final class SessionServer: @unchecked Sendable {
             )
             scheduleRecordWrite()
         }
+        host.onResumeRecordChange = { [weak self] resumeRecord in
+            guard let self, !finished, !host.wasTerminationRequested,
+                  let path = host.launch.stateDirectory else {
+                return
+            }
+            let dir = DurableStateDirectory(url: URL(fileURLWithPath: path, isDirectory: true))
+            if let resumeRecord {
+                try? dir.writeResume(resumeRecord, for: id)
+            } else {
+                dir.removeResume(id)
+            }
+        }
         host.onExit = { [weak self] code in
             guard let self else {
                 return
             }
             record.exited = true
             record.exitCode = code
+            // A cleanly exited or deliberately terminated session discards any incremental resume.json.
+            if !savedDurableState, let path = host.launch.stateDirectory {
+                DurableStateDirectory(url: URL(fileURLWithPath: path, isDirectory: true)).removeResume(id)
+            }
             // Nobody needs the final screen of a session that a user ended on purpose.
             exitSeen = attachedCount > 0 || host.wasTerminationRequested
             writeRecordNow()
@@ -259,6 +275,11 @@ public final class SessionServer: @unchecked Sendable {
             directory.logURL(for: id).path
         ] {
             _ = utimensat(AT_FDCWD, path, nil, AT_SYMLINK_NOFOLLOW)
+        }
+        if let stateDir = host.launch.stateDirectory {
+            let resumePath = DurableStateDirectory(url: URL(fileURLWithPath: stateDir, isDirectory: true))
+                .resumeURL(for: id).path
+            _ = utimensat(AT_FDCWD, resumePath, nil, AT_SYMLINK_NOFOLLOW)
         }
     }
 

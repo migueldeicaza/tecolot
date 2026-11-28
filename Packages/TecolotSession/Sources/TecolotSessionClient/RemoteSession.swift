@@ -150,6 +150,7 @@ public final class RemoteSession: @unchecked Sendable {
     private var pasteRequests: [UInt64: @Sendable (PasteResultMessage) -> Void] = [:]
     private var searchRequests: [UInt64: @Sendable (SearchResultMessage?) -> Void] = [:]
     private var promptRequests: [UInt64: @Sendable (Int64?) -> Void] = [:]
+    private var resumeInfoRequests: [UInt64: @Sendable (Data?) -> Void] = [:]
     private var pendingFetches: [Int64: UInt64] = [:]
     /// Image fetches by request ID, and the images being assembled.
     private var imageRequests: [UInt64: UInt64] = [:]
@@ -446,6 +447,26 @@ public final class RemoteSession: @unchecked Sendable {
         }
     }
 
+    /// Updates OSC 7577 tracking state in the helper. Older helpers ignore this message.
+    public func setProgramResume(enabled: Bool, allowRoot: Bool, clearRecords: Bool) {
+        queue.async { [self] in
+            channel.send(SetProgramResumeMessage(
+                enabled: enabled,
+                allowRoot: allowRoot,
+                clearRecords: clearRecords
+            ))
+        }
+    }
+
+    /// Reads the helper's JSON-encoded OSC 7577 snapshot, or nil when unsupported.
+    public func getProgramResume(completion: @escaping @Sendable (Data?) -> Void) {
+        queue.async { [self] in
+            let request = nextRequestID()
+            resumeInfoRequests[request] = completion
+            channel.send(GetProgramResumeMessage(), flags: .required, requestID: request)
+        }
+    }
+
     /// Finds the nearest shell prompt above (or below) `line`; the
     /// completion gets its line, or nil.
     public func findPrompt(from line: Int64, upward: Bool, completion: @escaping @Sendable (Int64?) -> Void) {
@@ -701,6 +722,11 @@ public final class RemoteSession: @unchecked Sendable {
                 if let request = envelope.requestID {
                     pasteRequests.removeValue(forKey: request)?(result)
                 }
+            case .programResumeInfo:
+                let info = try envelope.decode(ProgramResumeInfoMessage.self)
+                if let request = envelope.requestID {
+                    resumeInfoRequests.removeValue(forKey: request)?(Data(info.json))
+                }
             case .error:
                 let error = try envelope.decode(ErrorMessage.self)
                 if let request = envelope.requestID {
@@ -711,6 +737,7 @@ public final class RemoteSession: @unchecked Sendable {
                             ? "Needs a newer session helper" : error.message
                     searchRequests.removeValue(forKey: request)?(SearchResultMessage(found: false, problem: problem))
                     promptRequests.removeValue(forKey: request)?(nil)
+                    resumeInfoRequests.removeValue(forKey: request)?(nil)
                     pasteRequests[request] = nil
                     // Free the slot of a failed row fetch. The next prefetch
                     // asks for the chunk again.
@@ -958,6 +985,10 @@ public final class RemoteSession: @unchecked Sendable {
             completion(nil)
         }
         promptRequests.removeAll()
+        for (_, completion) in resumeInfoRequests {
+            completion(nil)
+        }
+        resumeInfoRequests.removeAll()
         pasteRequests.removeAll()
         onEvent?(.closed(error.map {
             "\($0)"

@@ -39,6 +39,8 @@ nonisolated struct RestorePane: Codable, Hashable, Sendable {
     var title: String?
     /// The full-screen program that showed the alternate screen at the save.
     var alternateScreenProgram: String?
+    /// Verified OSC 7577 program resume record saved for this pane.
+    var resumeProgram: ProgramResumeRecord?
 }
 
 /// A split tree, like TerminalPaneNode.
@@ -276,6 +278,8 @@ struct PaneRestoration {
     var restoresEndedSession = false
     var restoresScrollback = true
     var startsFresh = false
+    /// When previous launch crashed during startup, downgrade auto-resume to Ask.
+    var downgradeAutoResumeToAsk = false
 
     var reason: RestoreSeparator.Reason {
         macRestarted ? .macRestarted : .appQuit
@@ -315,6 +319,7 @@ final class RestoreStore {
     private(set) var observationGeneration = 0
     private var isRestoring = false
     private var isTerminating = false
+    var isSavingForTermination: Bool { isTerminating }
     private var launchInProgress = false
     private var startupTask: Task<Void, Never>?
     private let startupTimeout: TimeInterval
@@ -472,6 +477,51 @@ final class RestoreStore {
         enqueue(state)
     }
 
+    /// Removes saved resume commands from windows.json, dormant tabs, and
+    /// unshown restored panes when the user sets Program Resume to Off.
+    func purgeSavedResumePrograms() {
+        for group in manager.groups {
+            for tab in group.tabs {
+                tab.updateSavedSpec { spec in
+                    guard var restored = spec.restoredTab else { return }
+                    restored.tab.root = Self.strippingResumeProgram(from: restored.tab.root)
+                    for id in restored.panes.keys {
+                        restored.panes[id]?.pane.resumeProgram = nil
+                    }
+                    spec.restoredTab = restored
+                }
+                for controller in tab.loadedWorkspace?.controllers ?? [] {
+                    controller.clearPresetResumeProgram()
+                }
+            }
+        }
+        guard isEnabled, canWrite, !isTerminating else {
+            return
+        }
+        var state = capture(limit: 0).0
+        for g in state.groups.indices {
+            for t in state.groups[g].tabs.indices {
+                state.groups[g].tabs[t].root = Self.strippingResumeProgram(from: state.groups[g].tabs[t].root)
+            }
+        }
+        enqueue(state)
+    }
+
+    private static func strippingResumeProgram(from node: RestorePaneNode) -> RestorePaneNode {
+        switch node {
+        case .pane(var pane):
+            pane.resumeProgram = nil
+            return .pane(pane)
+        case .split(let orientation, let fraction, let first, let second):
+            return .split(
+                orientation,
+                fraction: fraction,
+                first: strippingResumeProgram(from: first),
+                second: strippingResumeProgram(from: second)
+            )
+        }
+    }
+
     private func enqueue(_ state: RestoreState) {
         let url = windowsURL
         let directory = directory
@@ -522,11 +572,71 @@ final class RestoreStore {
         }
     }
 
+    /// Returns loaded controllers that still hold a preserved remote Ask-banner durable state.
+    private func preservedRemoteResumeControllers() -> [TerminalSessionController] {
+        var seen: Set<ObjectIdentifier> = []
+        var result: [TerminalSessionController] = []
+        for group in manager.groups {
+            for tab in group.tabs {
+                for controller in tab.loadedWorkspace?.controllers ?? [] where controller.pendingRemoteRestoredStateID != nil {
+                    if seen.insert(ObjectIdentifier(controller)).inserted {
+                        result.append(controller)
+                    }
+                }
+            }
+        }
+        if manager === TerminalWindowManager.shared {
+            for controller in TerminalSessionRegistry.shared.allControllers where controller.pendingRemoteRestoredStateID != nil {
+                if seen.insert(ObjectIdentifier(controller)).inserted {
+                    result.append(controller)
+                }
+            }
+        }
+        return result
+    }
+
+    private static func deletePreservedRemoteResumeStates(
+        in controllers: [TerminalSessionController],
+        timeout: TimeInterval,
+        completion: @escaping @MainActor () -> Void
+    ) {
+        let done = DispatchGroup()
+        for controller in controllers {
+            done.enter()
+            controller.deletePreservedRemoteResumeState {
+                done.leave()
+            }
+        }
+        var finished = false
+        let finish = {
+            guard !finished else {
+                return
+            }
+            finished = true
+            completion()
+        }
+        done.notify(queue: .main) {
+            MainActor.assumeIsolated {
+                finish()
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
+            MainActor.assumeIsolated {
+                finish()
+            }
+        }
+    }
+
     /// Scrollback is captured only at quit. All groups and their window mapping
     /// are saved regardless of macOS window preferences or the quit event.
     func saveForTermination(completion: @escaping @MainActor () -> Void) {
+        let preserved = preservedRemoteResumeControllers()
         guard isEnabled, isReady, canWrite else {
-            completion()
+            guard !preserved.isEmpty else {
+                completion()
+                return
+            }
+            Self.deletePreservedRemoteResumeStates(in: preserved, timeout: Self.saveTimeLimit, completion: completion)
             return
         }
         isTerminating = true
@@ -541,6 +651,14 @@ final class RestoreStore {
         let windowsURL = windowsURL
         let panesURL = panesURL
         let done = DispatchGroup()
+        // Delete preserved remote Ask-banner durable states before
+        // applicationWillTerminate closes the remote links.
+        for controller in preserved {
+            done.enter()
+            controller.deletePreservedRemoteResumeState {
+                done.leave()
+            }
+        }
         done.enter()
         let stateWriter = stateWriter
         queue.async {
@@ -753,6 +871,9 @@ final class RestoreStore {
         guard isEnabled else {
             return
         }
+        Task.detached(priority: .utility) {
+            ProgramResumeHandoff.pruneStaleHandoffFiles()
+        }
         var state = takeSavedState() ?? RestoreState(bootID: nil, savedAt: Date(), windows: [])
         guard canWrite else {
             return
@@ -819,6 +940,9 @@ final class RestoreStore {
         isReady = true
         guard isEnabled else {
             return false
+        }
+        Task.detached(priority: .utility) {
+            ProgramResumeHandoff.pruneStaleHandoffFiles()
         }
         isRestoring = true
         defer { isRestoring = false }
@@ -915,7 +1039,8 @@ final class RestoreStore {
                         textURL: keepsText && pane.kind == .local ? Self.textURL(in: panesURL, for: pane.id) : nil,
                         sessionRunning: pane.sessionID.map(running.contains) ?? false,
                         cacheURL: keepsText && pane.kind == .remote ? Self.cacheURL(in: panesURL, for: pane.id) : nil,
-                        restoresScrollback: keepsText
+                        restoresScrollback: keepsText,
+                        downgradeAutoResumeToAsk: safeMode
                     ))
                 }))
                 return TerminalTab(dormant: Self.launchSpec(for: restored), startsProcesses: startsProcesses)

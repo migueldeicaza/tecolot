@@ -9,6 +9,10 @@ struct GeneralSettingsView: View {
     @AppStorage(WindowOpener.newTabsUseCurrentDirectoryKey) private var newTabsUseCurrentDirectory = WindowOpener.newTabsUseCurrentDirectoryDefault
     @AppStorage(WindowOpener.newTabsUseCurrentProfileKey) private var newTabsUseCurrentProfile = WindowOpener.newTabsUseCurrentProfileDefault
     @AppStorage(RestoreStore.restoredRowsLimitKey) private var restoredRowsLimit = RestoreStore.restoredRowsLimitDefault
+    @AppStorage(ProgramResumePreferences.modeKey) private var programResumeModeRaw = ProgramResumePreferences.defaultMode.rawValue
+    @AppStorage(ProgramResumePreferences.useOsc7FallbackKey) private var programResumeUseOsc7 = ProgramResumePreferences.defaultUseOsc7Fallback
+    @AppStorage(ProgramResumePreferences.allowRootKey) private var programResumeAllowRoot = ProgramResumePreferences.defaultAllowRoot
+    @State private var showingTrustedResumePrograms = false
     @AppStorage(StartupGroups.startupModeKey) private var startupMode = StartupGroups.startupModeDefault
     @AppStorage(StartupGroups.startupProfileIDKey) private var startupProfileID = StartupGroups.startupProfileIDDefault
     @State private var startupSelectionRevision = 0
@@ -74,6 +78,28 @@ struct GeneralSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .settingsAnchor(.generalRestoreRows)
+
+                Picker("Program resume", selection: programResumeModeBinding) {
+                    ForEach(ProgramResumeMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .settingsAnchor(.generalProgramResume)
+                HStack {
+                    Text("Lets programs that support OSC 7577 register how to resume after a quit or restart.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Trusted Programs…") {
+                        showingTrustedResumePrograms = true
+                    }
+                    .controlSize(.small)
+                }
+                .settingsAnchor(.generalProgramResume)
+                Toggle("Use shell working directory (OSC 7) when a program omits its directory", isOn: $programResumeUseOsc7)
+                    .settingsAnchor(.generalProgramResumeUseOsc7)
+                Toggle("Allow program resume when running as root", isOn: $programResumeAllowRoot)
+                    .settingsAnchor(.generalProgramResumeAllowRoot)
             }
 
             Section(SettingID.generalSectionNewWindows.title) {
@@ -144,6 +170,21 @@ struct GeneralSettingsView: View {
         } message: {
             Text(errorMessage ?? "An unknown error occurred.")
         }
+        .sheet(isPresented: $showingTrustedResumePrograms) {
+            ManageTrustedResumeProgramsView(trustStore: ResumeTrustStore.shared)
+        }
+    }
+
+    private var programResumeModeBinding: Binding<ProgramResumeMode> {
+        Binding(
+            get: {
+                ProgramResumeMode(rawValue: programResumeModeRaw) ?? ProgramResumePreferences.defaultMode
+            },
+            set: { newMode in
+                programResumeModeRaw = newMode.rawValue
+                ProgramResumePreferences.handleModeChange(to: newMode)
+            }
+        )
     }
 
     private var defaultProfileBinding: Binding<TerminalProfile.ID> {

@@ -43,6 +43,14 @@ final class TerminalTab: Identifiable {
         }
         return spec
     }
+
+    func updateSavedSpec(_ transform: (inout LaunchSpec) -> Void) {
+        guard case .dormant(var spec) = workspaceState else {
+            return
+        }
+        transform(&spec)
+        workspaceState = .dormant(spec)
+    }
     @ObservationIgnored private let startsProcesses: Bool
     var isDormant: Bool {
         loadedWorkspace == nil

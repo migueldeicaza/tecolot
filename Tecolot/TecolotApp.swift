@@ -97,13 +97,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return saveForTermination(sender)
     }
 
-    /// Saves the windows for the next launch, then quits. The writes run on
-    /// a background queue; the quit waits for them for at most 3 seconds.
+    /// Saves the windows for the next launch and deletes any preserved remote
+    /// Ask-banner states, then quits. Waits at most 3 seconds before quitting.
     private func saveForTermination(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard RestoreStore.shared.isEnabled, RestoreStore.shared.isReady else {
+        let hasPreservedRemoteStates = TerminalSessionRegistry.shared.allControllers.contains {
+            $0.pendingRemoteRestoredStateID != nil
+        }
+        guard (RestoreStore.shared.isEnabled && RestoreStore.shared.isReady) || hasPreservedRemoteStates else {
             return .terminateNow
         }
-        RestoreStore.shared.saveForTermination() {
+        RestoreStore.shared.saveForTermination {
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -371,6 +374,11 @@ struct TerminalCommands: Commands {
                 controller?.terminateSession()
             }
             .disabled(controller?.isPersistent != true)
+
+            Button("Show Program Resume Info...") {
+                controller?.showProgramResumeInfo()
+            }
+            .disabled(!isEnabled)
 
             Divider()
 

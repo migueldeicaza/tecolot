@@ -53,6 +53,10 @@ public struct MessageKind: RawRepresentable, Hashable, Sendable, CustomStringCon
     public static let setFrameRate = MessageKind(rawValue: 26)
     /// Starts or stops the foreground-process poll; old helpers ignore this optional request.
     public static let setInfoReports = MessageKind(rawValue: 27)
+    /// Updates OSC 7577 policy and clears records in the helper; old helpers ignore it.
+    public static let setProgramResume = MessageKind(rawValue: 28)
+    /// Requests the helper's OSC 7577 snapshot for the info sheet.
+    public static let getProgramResume = MessageKind(rawValue: 29)
 
     // Link directory messages.
     public static let linkHello = MessageKind(rawValue: 128)
@@ -94,6 +98,8 @@ public struct MessageKind: RawRepresentable, Hashable, Sendable, CustomStringCon
     public static let programStatus = MessageKind(rawValue: 81)
     /// Optional metadata snapshots; older peers ignore unknown optional kinds.
     public static let metadata = MessageKind(rawValue: 82)
+    /// Reply to `getProgramResume` with JSON-encoded OSC 7577 state.
+    public static let programResumeInfo = MessageKind(rawValue: 83)
 }
 
 /// Per-message flags.

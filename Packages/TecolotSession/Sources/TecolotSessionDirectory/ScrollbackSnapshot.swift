@@ -358,7 +358,9 @@ public enum RestoreSeparator {
         savedAt: Date?,
         reason: Reason,
         directoryNotFound: Bool = false,
-        program: String? = nil
+        program: String? = nil,
+        resumingProgram: String? = nil,
+        resumeDirectoryNotFoundProgram: String? = nil
     ) -> String {
         var parts = ["Restored"]
         if let savedAt {
@@ -368,7 +370,11 @@ public enum RestoreSeparator {
         if directoryNotFound {
             parts.append("the directory was not found")
         }
-        if let program, !program.isEmpty {
+        if let resumingProgram, !resumingProgram.isEmpty {
+            parts.append("resuming \(ScrollbackFile.printable(resumingProgram))")
+        } else if let resumeDirectoryNotFoundProgram, !resumeDirectoryNotFoundProgram.isEmpty {
+            parts.append("could not resume \(ScrollbackFile.printable(resumeDirectoryNotFoundProgram)) (directory not found)")
+        } else if let program, !program.isEmpty {
             parts.append("\(ScrollbackFile.printable(program)) was running")
         }
         return "\u{1B}[0;2m── " + parts.joined(separator: " · ") + " ──\u{1B}[0m\n"

@@ -175,6 +175,10 @@ public final class SessionHost: @unchecked Sendable {
     /// The directory reports of the shell, for restoration.
     let directoryTracker: Mutex<PaneDirectoryTracker>
     let hostNames = HostNames.current()
+    /// Verified OSC 7577 program resume state for this session.
+    public let programResumeTracker = ProgramResumeTracker()
+    private let pendingInitialResume: Mutex<ProgramResumeRecord?>
+    private let pendingResumeHandoffPath: Mutex<String?>
 
     /// The exit status once the child process ended.
     public private(set) var exitStatus: Int32??
@@ -194,13 +198,20 @@ public final class SessionHost: @unchecked Sendable {
     /// Called on the session queue with a notification (OSC 9 or OSC 777)
     /// that came while no client was attached.
     public var onDetachedNotification: ((NotificationMessage) -> Void)?
+    /// Called on the session queue when the effective OSC 7577 resume record changes.
+    public var onResumeRecordChange: ((ProgramResumeRecord?) -> Void)?
 
     public init(id: String, launch: SessionLaunch, build: String = "dev") {
         self.id = id
         var stored = launch
         stored.replay = nil
+        stored.initialResumeRecord = nil
+        stored.resumeHandoffPath = nil
+        stored.environment = ProgramResumeHandoff.stripReservedVariables(from: stored.environment)
         self.launch = stored
         pendingReplay = Mutex(launch.replay)
+        pendingInitialResume = Mutex(launch.initialResumeRecord)
+        pendingResumeHandoffPath = Mutex(launch.resumeHandoffPath)
         self.build = build
         directoryTracker = Mutex(PaneDirectoryTracker(launch: launch.workingDirectory))
         queue = DispatchQueue(label: "tecolot.session.\(id)", qos: .userInitiated)
@@ -232,13 +243,27 @@ public final class SessionHost: @unchecked Sendable {
         // forms here.
         // OSC 1337 CurrentDir and OSC 633 P;Cwd are directory reports.
         programStatus.initializeBuffer(terminal)
-        oscObservation = terminal.observeOscEvents(codes: [9, 777, 633, 1337, 133, 7501]) { [weak self] event in
+        programResumeTracker.setOnEffectiveRecordChanged { [weak self] record in
+            guard let self else { return }
+            self.queue.async { [weak self] in
+                self?.onResumeRecordChange?(record)
+            }
+        }
+        oscObservation = terminal.observeOscEvents(codes: [9, 777, 633, 1337, 133, 7501, 7577]) { [weak self] event in
             guard let self else {
+                return
+            }
+            if event.code == 7577 {
+                // OSC 7577 is evaluated strictly (MAC first, then time/ownership, then validation).
+                // Unauthenticated events such as OSC 133 A MUST NOT clear OSC 7577 records.
+                self.programResumeTracker.observe(payload: event.payload)
                 return
             }
             if event.code == 133, event.payload.first == 65 {
                 programStatus.dropTransient()
                 programStatusDidChange()
+                // Only drops an unconfirmed inherited child record when the shell has no children.
+                programResumeTracker.noteShellReturnedToPrompt()
                 return
             }
             if event.code == 7501 {
@@ -329,13 +354,49 @@ public final class SessionHost: @unchecked Sendable {
             }
         }
         feedReplayIfNeeded()
+        // Final spawn-time environment hygiene: strip any OSC7577_TOKEN / TECOLOT_RESUME_*
+        // and inject a fresh in-memory per-PTY token without mutating self.launch.
+        var spawnEnvironment = ProgramResumeHandoff.stripReservedVariables(from: launch.environment)
+        let resumeEnabled = launch.enableProgramResume ?? true
+        let allowRoot = launch.allowRootProgramResume ?? false
+        let rootBlocked = ProgramResumeHandoff.isRunningAsRootOrElevated() && !allowRoot
+        let currentUser = ProgramResumeHandoff.currentUser()
+        if resumeEnabled && !rootBlocked {
+            let token = ProgramResumeToken.generate()
+            programResumeTracker.arm(
+                token: token,
+                shellPID: 0,
+                uid: currentUser.uid,
+                username: currentUser.username,
+                enabled: true,
+                allowRoot: allowRoot
+            )
+            spawnEnvironment.append("\(ProgramResumeHandoff.tokenVariable)=\(token)")
+        } else {
+            programResumeTracker.arm(
+                token: nil,
+                shellPID: 0,
+                uid: currentUser.uid,
+                username: currentUser.username,
+                enabled: false,
+                allowRoot: allowRoot
+            )
+        }
+        if let handoffPath = pendingResumeHandoffPath.withLock({ value in defer { value = nil }; return value }) {
+            spawnEnvironment.append("\(ProgramResumeHandoff.fileVariable)=\(handoffPath)")
+        }
         let result = process.startProcessChecked(
             executable: launch.executable, args: launch.arguments,
-            environment: launch.environment, execName: launch.argv0,
+            environment: spawnEnvironment, execName: launch.argv0,
             currentDirectory: launch.workingDirectory
         )
         if case .failure(let error) = result {
             throw error
+        }
+        let spawnedPID = process.shellPid
+        programResumeTracker.setShellPID(spawnedPID)
+        if let inherited = pendingInitialResume.withLock({ value in defer { value = nil }; return value }) {
+            programResumeTracker.seedInheritedRecord(inherited, ownerPID: spawnedPID)
         }
         queue.async {
             self.started = true
@@ -349,6 +410,7 @@ public final class SessionHost: @unchecked Sendable {
     /// ignored the first one escalates to SIGKILL.
     public func terminate(signal: Int32 = SIGHUP) {
         terminationRequested.store(true, ordering: .relaxed)
+        programResumeTracker.clearAll()
         let pid = process.shellPid
         guard pid > 0, process.running else {
             return
@@ -538,6 +600,22 @@ public final class SessionHost: @unchecked Sendable {
             case .clearProgramStatus:
                 programStatus.clearSeen(try envelope.decode(ClearProgramStatusMessage.self).records)
                 programStatusDidChange()
+            case .setProgramResume:
+                let request = try envelope.decode(SetProgramResumeMessage.self)
+                programResumeTracker.setEnabled(request.enabled, allowRoot: request.allowRoot)
+                if request.clearRecords {
+                    programResumeTracker.clearAll()
+                }
+            case .getProgramResume:
+                _ = try envelope.decode(GetProgramResumeMessage.self)
+                let snapshot = programResumeTracker.snapshot()
+                let encoder = JSONEncoder()
+                encoder.dateEncodingStrategy = .iso8601
+                let data = (try? encoder.encode(snapshot)) ?? Data()
+                client.channel.send(
+                    ProgramResumeInfoMessage(json: Array(data)),
+                    requestID: envelope.requestID
+                )
             case .setTheme:
                 handleTheme(try envelope.decode(SetThemeMessage.self))
             case .setScreenChecksumReports:

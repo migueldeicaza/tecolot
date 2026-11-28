@@ -391,6 +391,34 @@ _tecolot_deferred_init() {
         precmd_functions=(${precmd_functions:#_tecolot_deferred_init})
     fi
 
+    # Run the one-shot OSC 7577 handoff directly at the end of deferred init so
+    # the resumed program starts immediately before the first prompt.
+    if [[ -n "${TECOLOT_RESUME_FILE:-}" ]]; then
+        _tecolot_run_resume_handoff() {
+            builtin emulate -L zsh -o no_aliases
+            builtin local _file="${TECOLOT_RESUME_FILE:-}"
+            builtin unset TECOLOT_RESUME_FILE
+            [[ -r "$_file" ]] || builtin return 0
+            builtin local -a _lines
+            builtin local _line
+            _lines=()
+            while IFS= builtin read -r _line; do
+                _lines+=("$_line")
+            done <"$_file"
+            builtin command -- rm -f -- "$_file" 2>/dev/null
+            [[ "${_lines[1]:-}" == "v1" && ${#_lines[@]} -ge 3 ]] || builtin return 0
+            builtin local _cwd="${_lines[2]:-}"
+            builtin local -a _cmd
+            _cmd=("${_lines[@]:2}")
+            if [[ -n "$_cwd" ]]; then
+                builtin cd -- "$_cwd" || builtin return 0
+            fi
+            builtin command -- "${_cmd[@]}"
+        }
+        _tecolot_run_resume_handoff
+        builtin unfunction _tecolot_run_resume_handoff 2>/dev/null
+    fi
+
     # Unfunction _tecolot_deferred_init to save memory. Don't unfunction
     # tecolot-integration though because decent public functions aren't supposed to
     # to unfunction themselves when invoked. Unfunctioning is done by calling code.

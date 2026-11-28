@@ -173,6 +173,27 @@ function __tecolot_setup --on-event fish_prompt -d "Setup tecolot integration"
     end
     __tecolot_mark_prompt_start
     __update_cwd_osc
+
+    # One-shot OSC 7577 program resume handoff (reads and immediately deletes the 0600 file).
+    if set -q TECOLOT_RESUME_FILE; and test -n "$TECOLOT_RESUME_FILE"
+        set -l _file "$TECOLOT_RESUME_FILE"
+        set -e TECOLOT_RESUME_FILE
+        if test -r "$_file"
+            set -l _lines
+            while read -l _line
+                set -a _lines "$_line"
+            end <"$_file"
+            command -- rm -f -- "$_file" 2>/dev/null
+            if test (count $_lines) -ge 3; and test "$_lines[1]" = "v1"
+                set -l _cwd "$_lines[2]"
+                set -l _cmd $_lines[3..-1]
+                if test -n "$_cwd"
+                    builtin cd -- "$_cwd"; or return
+                end
+                command -- $_cmd
+            end
+        end
+    end
 end
 
 tecolot_exit

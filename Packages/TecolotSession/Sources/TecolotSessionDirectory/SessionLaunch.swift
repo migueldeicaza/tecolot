@@ -85,6 +85,16 @@ public struct SessionLaunch: Codable, Hashable, Sendable {
     /// Text to show before the shell starts: the scrollback of the session
     /// that this one replaces, and the separator. Only SGR sequences.
     public var replay: String?
+    /// Whether the helper injects a per-PTY `OSC7577_TOKEN` and tracks OSC 7577.
+    /// Nil defaults to true (unless running as root without `allowRootProgramResume`).
+    public var enableProgramResume: Bool?
+    /// Explicit opt-in to permit OSC 7577 when running as root or elevated.
+    public var allowRootProgramResume: Bool?
+    /// Seed record inherited by a resumed process until it reports, clears, rejects, or exits.
+    public var initialResumeRecord: ProgramResumeRecord?
+    /// Optional one-time handoff file path passed via `TECOLOT_RESUME_FILE` at spawn time
+    /// (not stored in `environment` so it never persists to `state.json`).
+    public var resumeHandoffPath: String?
 
     public init(
         executable: String,
@@ -107,7 +117,11 @@ public struct SessionLaunch: Codable, Hashable, Sendable {
         kittyGraphicsLocalMedia: UInt8? = nil,
         stateDirectory: String? = nil,
         restoreRows: Int? = nil,
-        replay: String? = nil
+        replay: String? = nil,
+        enableProgramResume: Bool? = nil,
+        allowRootProgramResume: Bool? = nil,
+        initialResumeRecord: ProgramResumeRecord? = nil,
+        resumeHandoffPath: String? = nil
     ) {
         self.executable = executable
         self.arguments = arguments
@@ -130,5 +144,9 @@ public struct SessionLaunch: Codable, Hashable, Sendable {
         self.stateDirectory = stateDirectory
         self.restoreRows = restoreRows
         self.replay = replay
+        self.enableProgramResume = enableProgramResume
+        self.allowRootProgramResume = allowRootProgramResume
+        self.initialResumeRecord = initialResumeRecord
+        self.resumeHandoffPath = resumeHandoffPath
     }
 }

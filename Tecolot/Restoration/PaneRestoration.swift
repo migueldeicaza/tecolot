@@ -63,6 +63,16 @@ extension TerminalSessionController {
             }
             kind = .local
         }
+        let savedResume: ProgramResumeRecord? = {
+            guard kind == .local, ProgramResumePreferences.isEnabled() else {
+                return nil
+            }
+            let grace = RestoreStore.shared.isSavingForTermination ? ProgramResumeTracker.defaultGracePeriod : 0
+            return programResumeTracker.effectiveRecord(gracePeriod: grace)
+                ?? pendingResumeRecord
+                ?? pendingInheritedResumeRecord
+                ?? pendingRestartForResume?.record
+        }()
         return RestorePane(
             id: id,
             kind: kind,
@@ -71,7 +81,8 @@ extension TerminalSessionController {
             directory: restoreDirectory(),
             sessionID: persistentSessionID ?? remotePendingRestore,
             remoteDestination: remoteDestination,
-            title: panePresentation.title
+            title: panePresentation.title,
+            resumeProgram: savedResume
         )
     }
 
@@ -215,12 +226,33 @@ extension TerminalSessionController {
                 replay = DurableStateDirectory.lastLines(text.text, limit: limit)
             }
             let program = text?.header.alternateScreenProgram ?? restoration.pane.alternateScreenProgram
-            if !restoration.startsFresh || check.notFound {
+            let resumeDecision = Self.evaluateLocalResumeDecision(
+                record: restoration.pane.resumeProgram,
+                paneDirectory: check.path,
+                downgradeToAsk: restoration.downgradeAutoResumeToAsk
+            )
+            var resumingProgram: String?
+            var resumeDirectoryNotFoundProgram: String?
+            switch resumeDecision {
+            case .none:
+                break
+            case .blockedMissingExplicitCwd(let missingProgram):
+                resumeDirectoryNotFoundProgram = missingProgram
+            case .autoResume(let record, let resolvedDir):
+                resumingProgram = record.executableName
+                self.prepareLocalResumeLaunch(record: record, resolvedDirectory: resolvedDir)
+            case .ask(let record, let resolvedDir):
+                self.pendingResumeRecord = record
+                self.pendingResumeDirectory = resolvedDir
+            }
+            if !restoration.startsFresh || check.notFound || resumingProgram != nil || resumeDirectoryNotFoundProgram != nil {
                 replay += RestoreSeparator.line(
                     savedAt: text?.header.savedAt ?? restoration.savedAt,
                     reason: restoration.reason,
                     directoryNotFound: check.notFound,
-                    program: program
+                    program: program,
+                    resumingProgram: resumingProgram,
+                    resumeDirectoryNotFoundProgram: resumeDirectoryNotFoundProgram
                 )
             }
             replayText = replay
@@ -264,27 +296,61 @@ extension TerminalSessionController {
             if let path = check.path {
                 launch.workingDirectory = path
             }
-            if let state {
-                launch.replay = await Task.detached {
-                    states.replay(for: state, rowLimit: limit, remote: false, directoryNotFound: check.notFound)
-                }.value
-            } else if !restoration.startsFresh || check.notFound {
-                launch.replay = RestoreSeparator.line(
-                    savedAt: nil,
-                    reason: .sessionEnded,
-                    directoryNotFound: check.notFound,
-                    program: pane.alternateScreenProgram
-                )
-            }
             // The pane can close while the checks run: then no session starts.
             guard let self else {
                 return
             }
+            let resumeDecision = Self.evaluateLocalResumeDecision(
+                record: state?.resumeProgram ?? pane.resumeProgram,
+                paneDirectory: check.path,
+                downgradeToAsk: restoration.downgradeAutoResumeToAsk
+            )
+            var resumingProgram: String?
+            var resumeDirectoryNotFoundProgram: String?
+            switch resumeDecision {
+            case .none:
+                break
+            case .blockedMissingExplicitCwd(let missingProgram):
+                resumeDirectoryNotFoundProgram = missingProgram
+            case .autoResume(let record, let resolvedDir):
+                resumingProgram = record.executableName
+                Self.applyResumeToSessionLaunch(&launch, profile: profile, record: record, resolvedDirectory: resolvedDir)
+            case .ask(let record, let resolvedDir):
+                self.pendingResumeRecord = record
+                self.pendingResumeDirectory = resolvedDir
+            }
+            if let state {
+                launch.replay = await Task.detached {
+                    states.replay(
+                        for: state,
+                        rowLimit: limit,
+                        remote: false,
+                        directoryNotFound: check.notFound,
+                        resumingProgram: resumingProgram,
+                        resumeDirectoryNotFoundProgram: resumeDirectoryNotFoundProgram
+                    )
+                }.value
+            } else if !restoration.startsFresh || check.notFound || resumingProgram != nil || resumeDirectoryNotFoundProgram != nil {
+                launch.replay = RestoreSeparator.line(
+                    savedAt: nil,
+                    reason: .sessionEnded,
+                    directoryNotFound: check.notFound,
+                    program: pane.alternateScreenProgram,
+                    resumingProgram: resumingProgram,
+                    resumeDirectoryNotFoundProgram: resumeDirectoryNotFoundProgram
+                )
+            }
+            if self.pendingResumeRecord != nil {
+                self.pendingResumeReplayText = launch.replay
+            }
             // When the pane closes during the create, the new session ends
             // and the state stays, so that the Sessions window can restore it.
-            createSession(launch, helperPath: helperPath) {
+            createSession(launch, helperPath: helperPath) { [weak self] in
                 if let state {
                     states.remove(state.id)
+                }
+                if let self, let pending = self.pendingResumeRecord {
+                    self.showProgramResumeBanner(for: pending, resolvedDirectory: self.pendingResumeDirectory)
                 }
             }
         }

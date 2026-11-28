@@ -81,6 +81,10 @@ extension SessionHost {
         let program = snapshot.inputState.isAlternateBuffer
             ? ScrollbackCapture.foregroundProgram(ptyDescriptor: process.childfd) : nil
         // `launch` has no replay: the replay is in the scrollback already.
+        let resumeProgram = programResumeTracker.effectiveRecord(
+            gracePeriod: ProgramResumeTracker.defaultGracePeriod,
+            now: now
+        )
         let state = DurableSessionState(
             id: id,
             launch: launch,
@@ -89,7 +93,8 @@ extension SessionHost {
             title: title,
             tabName: launch.labels["tabName"],
             savedAt: now,
-            alternateScreenProgram: program
+            alternateScreenProgram: program,
+            resumeProgram: resumeProgram
         )
         guard limit > 0 else {
             return (state, nil)

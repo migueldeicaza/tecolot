@@ -66,7 +66,7 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
     @ObservationIgnored private var notifiedProgramReports: [String: WireProgramStatus] = [:]
     @ObservationIgnored private var remoteOutputSerial: UInt64?
     @ObservationIgnored private let startsProcess: Bool
-    @ObservationIgnored private var didStartProcess = false
+    @ObservationIgnored var didStartProcess = false
     @ObservationIgnored private var isTerminated = false
     @ObservationIgnored private var pendingFocus = false
     @ObservationIgnored private var pendingStart = false
@@ -84,7 +84,7 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
     @ObservationIgnored private var wantsPersistentSession = false
     @ObservationIgnored private var attachSessionID: String?
     private(set) var remoteDestination: String?
-    @ObservationIgnored private var hostLink: HostLink?
+    @ObservationIgnored var hostLink: HostLink?
     @ObservationIgnored private let clientInstance = UUID().uuidString
     @ObservationIgnored private var remoteGeneration: UInt64 = 0
     @ObservationIgnored private var remoteOpening = false
@@ -151,6 +151,10 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
     /// never gets a view (a hidden pane of a tab that comes back zoomed)
     /// saves this state again at quit.
     @ObservationIgnored private(set) var presetRestoration: PaneRestoration?
+
+    func clearPresetResumeProgram() {
+        presetRestoration?.pane.resumeProgram = nil
+    }
     /// The saved text file of a restored local pane, until its shell starts.
     @ObservationIgnored var restoredTextFile: Data?
     var hasStartedShell: Bool {
@@ -176,6 +180,34 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
     /// It stays when the pane reconnects; a profile change resets it, as
     /// in a local pane.
     @ObservationIgnored private var persistentFontSize: CGFloat?
+    /// Verified OSC 7577 program resume state for a local pane.
+    @ObservationIgnored let programResumeTracker = ProgramResumeTracker()
+    /// Pending OSC 7577 record waiting on the inline Ask banner.
+    @ObservationIgnored var pendingResumeRecord: ProgramResumeRecord?
+    /// Resolved directory for `pendingResumeRecord` (evaluated under spec §5.2 order).
+    @ObservationIgnored var pendingResumeDirectory: String?
+    /// One-time `0600` handoff file path for the next local shell start.
+    @ObservationIgnored var pendingResumeHandoffPath: String?
+    /// Inherited resume record to seed onto the newly spawned process (spec §4.4).
+    @ObservationIgnored var pendingInheritedResumeRecord: ProgramResumeRecord?
+    /// Fallback / initial-process launch override when shell integration handoff is not used.
+    @ObservationIgnored var pendingResumeLaunchOverride: (executable: String, args: [String], execName: String?, directory: String?)?
+    /// Pending local resume waiting for the idle shell to finish exiting before restart.
+    @ObservationIgnored var pendingRestartForResume: (record: ProgramResumeRecord, directory: String?)?
+    /// Replay text saved when showing the Ask banner on a persistent pane so Resume keeps scrollback.
+    @ObservationIgnored var pendingResumeReplayText: String?
+    /// True when the previous launch crashed during startup (downgrades remote auto-resume to Ask).
+    @ObservationIgnored var remoteDowngradeAutoResumeToAsk = false
+    /// Remote resume approved by a user click on the Ask banner.
+    @ObservationIgnored var pendingRemoteResumeLaunch: (record: ProgramResumeRecord, restoreSessionID: String?, userConfirmed: Bool)?
+    /// Preserved remote durable state ID while the Ask banner is visible so clicking Resume keeps scrollback.
+    @ObservationIgnored var pendingRemoteRestoredStateID: String?
+    /// Test hook overriding remote ended-state deletion during quit or banner dismissal.
+    @ObservationIgnored var remoteStateDeleteHook: ((String, @escaping @Sendable () -> Void) -> Void)?
+    /// Old idle remote session to terminate after a user-confirmed Resume replacement attaches.
+    @ObservationIgnored var pendingRemoteIdleSessionToTerminate: String?
+    @ObservationIgnored var programResumeBanner: ProgramResumeBanner?
+    @ObservationIgnored var resumeBannerInputMonitor: Any?
     private(set) var hasActivity = false
 
     /// The terminal view of this pane, local or persistent.
@@ -215,6 +247,9 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
         }
         if let keyEventMonitor {
             NSEvent.removeMonitor(keyEventMonitor)
+        }
+        if let resumeBannerInputMonitor {
+            NSEvent.removeMonitor(resumeBannerInputMonitor)
         }
         titleUpdateTask?.cancel()
     }
@@ -283,6 +318,7 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
         switch pane.kind {
         case .remote:
             remoteDestination = pane.remoteDestination
+            remoteDowngradeAutoResumeToAsk = restoration.downgradeAutoResumeToAsk
             wantsPersistentSession = true
             if restoration.restoresEndedSession {
                 remotePendingRestore = pane.sessionID
@@ -699,7 +735,18 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
         terminal.glyphFallbackProvider = NerdFontFallbackProvider.shared
         // SwiftTerm does not show notifications; the helper does the same
         // for persistent panes.
-        oscObservation = terminal.observeOscEvents(codes: [9, 777, 133, 7501]) { [weak self] event in
+        programResumeTracker.setOnEffectiveRecordChanged { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.workspace?.windowManager?.persistenceDidChange?(false)
+            }
+        }
+        oscObservation = terminal.observeOscEvents(codes: [9, 777, 133, 7501, 7577]) { [weak self] event in
+            if event.code == 7577 {
+                // Evaluate OSC 7577 strictly (MAC first, then time/ownership, then validation).
+                // Unauthenticated sequences (OSC 133 A, RIS, DECSTR, ED 2/3) MUST NOT clear it.
+                self?.programResumeTracker.observe(payload: event.payload)
+                return
+            }
             Task { @MainActor [weak self] in
                 guard let self, let terminal = self.terminal as? AppTerminalView else {
                     return
@@ -710,6 +757,8 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
                         self.programStatus.receive(terminal.programStatusTracker.snapshot)
                     }
                     self.programStatus.dropTransient()
+                    // Only drops an unconfirmed inherited child record when the shell has no children.
+                    self.programResumeTracker.noteShellReturnedToPrompt()
                 } else if event.code == 7501 {
                     if
                         terminal.programStatusTracker.observeReport(
@@ -978,6 +1027,19 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
 
     func processTerminated(source _: TerminalView?, exitCode: Int32?) {
         guard !isTerminated else {
+            return
+        }
+        if let restart = pendingRestartForResume {
+            pendingRestartForResume = nil
+            if let terminal {
+                terminal.programStatusProcessExited()
+                (terminal as? AppTerminalView)?.programStatusTracker.processExited()
+            }
+            foregroundPollGate.reset()
+            programStatus.dropTransient()
+            prepareLocalResumeLaunch(record: restart.record, resolvedDirectory: restart.directory)
+            didStartProcess = false
+            startShellIfReady()
             return
         }
         if let terminal {
@@ -1334,6 +1396,9 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
         persistentDetached = true
         TerminalSessionRegistry.shared.unregister(controller: self)
         if let persistentView {
+            // Delete any preserved remote durable state before clearing hostLink so
+            // closing a pane or quitting never leaves a stale ended session behind.
+            dismissProgramResumeBanner()
             stopWaitingForVisibleWindow()
             persistentView.session.detach()
             if let hostLink {
@@ -1344,6 +1409,10 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
             }
             return
         }
+        dismissProgramResumeBanner()
+        // Deliberate close discards live OSC 7577 state (on app quit,
+        // RestoreStore.saveForTermination already captured state beforehand).
+        programResumeTracker.clearAll()
         terminal?.terminate()
     }
 
@@ -1364,6 +1433,7 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
 
     /// Ends the persistent session that this pane shows.
     func terminateSessionNow() {
+        dismissProgramResumeBanner()
         persistentView?.session.terminate(signal: SIGHUP)
     }
 
@@ -1776,7 +1846,7 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
         }
     }
 
-    private func startShellIfReady() {
+    func startShellIfReady() {
         guard !isTerminated, !didStartProcess, !awaitingRestore, let terminal else {
             return
         }
@@ -1791,7 +1861,48 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
 
         restoreBufferIfNeeded(on: terminal)
 
-        let params = ProfileApplier.launchParameters(for: profile, initialDirectory: launchDirectory)
+        var params = ProfileApplier.launchParameters(for: profile, initialDirectory: launchDirectory)
+        if let override = pendingResumeLaunchOverride {
+            pendingResumeLaunchOverride = nil
+            params.executable = override.executable
+            params.args = override.args
+            params.execName = override.execName
+            if let dir = override.directory {
+                params.currentDirectory = dir
+            }
+        }
+        // Final spawn-time reserved-variable enforcement: strip any profile-supplied
+        // OSC7577_TOKEN / TECOLOT_RESUME_* before injecting a fresh per-PTY token.
+        params.environment = ProgramResumeHandoff.stripReservedVariables(from: params.environment)
+        let resumeEnabled = ProgramResumePreferences.isEnabled()
+        let allowRoot = ProgramResumePreferences.allowRoot()
+        let rootBlocked = ProgramResumeHandoff.isRunningAsRootOrElevated() && !allowRoot
+        let currentUser = ProgramResumeHandoff.currentUser()
+        if resumeEnabled && !rootBlocked {
+            let token = ProgramResumeToken.generate()
+            programResumeTracker.arm(
+                token: token,
+                shellPID: 0,
+                uid: currentUser.uid,
+                username: currentUser.username,
+                enabled: true,
+                allowRoot: allowRoot
+            )
+            params.environment.append("\(ProgramResumeHandoff.tokenVariable)=\(token)")
+        } else {
+            programResumeTracker.arm(
+                token: nil,
+                shellPID: 0,
+                uid: currentUser.uid,
+                username: currentUser.username,
+                enabled: false,
+                allowRoot: allowRoot
+            )
+        }
+        if let handoffPath = pendingResumeHandoffPath {
+            pendingResumeHandoffPath = nil
+            params.environment.append("\(ProgramResumeHandoff.fileVariable)=\(handoffPath)")
+        }
         directoryTracker.launch = params.currentDirectory
         terminal.startProcess(
             executable: params.executable,
@@ -1800,12 +1911,21 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
             execName: params.execName,
             currentDirectory: params.currentDirectory
         )
+        let spawnedPID = terminal.process?.shellPid ?? 0
+        programResumeTracker.setShellPID(spawnedPID)
+        if let inherited = pendingInheritedResumeRecord {
+            pendingInheritedResumeRecord = nil
+            programResumeTracker.seedInheritedRecord(inherited, ownerPID: spawnedPID)
+        }
         terminal.sizeChanged(
             source: terminal,
             newCols: dimensions.cols,
             newRows: dimensions.rows
         )
         noteLocalProcessActivity(immediate: true)
+        if let pending = pendingResumeRecord {
+            showProgramResumeBanner(for: pending, resolvedDirectory: pendingResumeDirectory)
+        }
     }
 
     private func restoreBufferIfNeeded(on terminal: LocalProcessTerminalView) {
@@ -2207,18 +2327,106 @@ extension TerminalSessionController {
     /// `restoring` names the ended session that a restored pane showed: the
     /// bridge starts the new session from its saved state.
     @MainActor
-    private func openRemotePane(link: HostLink, sessionID: String?, restoring: String? = nil) {
+    func openRemotePane(link: HostLink, sessionID: String?, restoring: String? = nil) {
         guard let view = persistentView, !persistentDetached, !remoteOpening, !remoteSessionEnded else {
+            return
+        }
+        let restoring = restoring ?? (sessionID == nil ? remotePendingRestore : nil)
+        if sessionID == nil, let manual = pendingRemoteResumeLaunch {
+            pendingRemoteResumeLaunch = nil
+            openRemotePaneNow(
+                view: view,
+                link: link,
+                sessionID: nil,
+                restoring: manual.restoreSessionID,
+                approvedResume: manual.record,
+                userConfirmedResume: manual.userConfirmed,
+                preserveRestoreState: false
+            )
+            return
+        }
+        if sessionID == nil, let restoring, ProgramResumePreferences.isEnabled() {
+            remoteOpening = true
+            remoteOpenFailed = false
+            let destination = remoteDestination ?? link.destination
+            let downgrade = remoteDowngradeAutoResumeToAsk
+            link.listEndedSessions { [weak self, weak link] result in
+                DispatchQueue.main.async { [weak self, weak link] in
+                    guard let self, let link, let view = self.persistentView, !self.persistentDetached else {
+                        return
+                    }
+                    self.remoteOpening = false
+                    let endedState: DurableSessionState?
+                    if case .success(let list) = result {
+                        endedState = list.first { $0.id == restoring }
+                    } else {
+                        endedState = nil
+                    }
+                    let decision = Self.evaluateRemoteResumeDecision(
+                        endedState: endedState,
+                        remoteDestination: destination,
+                        downgradeToAsk: downgrade
+                    )
+                    var approved: ProgramResumeRecord?
+                    var preserveState = false
+                    switch decision {
+                    case .autoResume(let record, _):
+                        approved = record
+                    case .ask(let record, let dir):
+                        self.pendingResumeRecord = record
+                        self.pendingResumeDirectory = dir
+                        self.pendingRemoteRestoredStateID = restoring
+                        preserveState = true
+                    case .blockedMissingExplicitCwd, .none:
+                        break
+                    }
+                    self.openRemotePaneNow(
+                        view: view,
+                        link: link,
+                        sessionID: nil,
+                        restoring: restoring,
+                        approvedResume: approved,
+                        userConfirmedResume: false,
+                        preserveRestoreState: preserveState
+                    )
+                }
+            }
+            return
+        }
+        openRemotePaneNow(
+            view: view,
+            link: link,
+            sessionID: sessionID,
+            restoring: restoring,
+            approvedResume: nil,
+            userConfirmedResume: false,
+            preserveRestoreState: false
+        )
+    }
+
+    @MainActor
+    private func openRemotePaneNow(
+        view: RemoteTerminalView,
+        link: HostLink,
+        sessionID: String?,
+        restoring: String?,
+        approvedResume: ProgramResumeRecord?,
+        userConfirmedResume: Bool,
+        preserveRestoreState: Bool
+    ) {
+        guard !persistentDetached, !remoteOpening, !remoteSessionEnded else {
             return
         }
         remoteOpening = true
         remoteOpenFailed = false
-        let restoring = restoring ?? (sessionID == nil ? remotePendingRestore : nil)
         var launch = PersistentSessions.makeRemoteLaunch(
             profile: profile, destination: remoteDestination ?? link.destination,
             workingDirectory: restoring != nil ? directoryTracker.launch : launchDirectory
         )
         launch.restoreSessionID = restoring
+        launch.approvedResume = approvedResume
+        launch.userConfirmedResume = userConfirmedResume ? true : nil
+        launch.preserveRestoreState = preserveRestoreState ? true : nil
         let socket = link.openPane(
             sessionID: sessionID, launch: sessionID == nil ? launch : nil,
             created: { [weak self] id in
@@ -2247,6 +2455,15 @@ extension TerminalSessionController {
                     self.removeRestoredRows()
                     self.remoteGeneration = generation
                     self.remoteLinkChanged(link.state)
+                    if let oldIdleID = self.pendingRemoteIdleSessionToTerminate {
+                        self.pendingRemoteIdleSessionToTerminate = nil
+                        if oldIdleID != id {
+                            link.terminateSession(id: oldIdleID) { _ in }
+                        }
+                    }
+                    if let pending = self.pendingResumeRecord {
+                        self.showProgramResumeBanner(for: pending, resolvedDirectory: self.pendingResumeDirectory)
+                    }
                 case .failure(let error):
                     if case .unsupported = link.state {
                         // The state banner tells why. A retry cannot help.

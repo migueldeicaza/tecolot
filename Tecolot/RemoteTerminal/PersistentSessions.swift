@@ -104,7 +104,9 @@ enum PersistentSessions {
             kittyGraphicsLocalMedia: kitty.localMediaPolicy.rawValue,
             // The helper saves the session here when the system ends it.
             stateDirectory: RestoreStore.localSessionStates.url.path,
-            restoreRows: RestoreStore.restoredRowsLimit
+            restoreRows: RestoreStore.restoredRowsLimit,
+            enableProgramResume: ProgramResumePreferences.isEnabled(),
+            allowRootProgramResume: ProgramResumePreferences.allowRoot()
         )
     }
 
@@ -211,7 +213,10 @@ extension PersistentSessions {
             labels: ["profile": profile.name, "profileID": profile.id.uuidString, "destination": destination],
             kittyGraphicsStorageLimit: kitty.storageLimitBytesPerScreen,
             kittyGraphicsLocalMedia: kitty.localMediaPolicy.rawValue,
-            restoreRows: RestoreStore.restoredRowsLimit
+            restoreRows: RestoreStore.restoredRowsLimit,
+            enableProgramResume: ProgramResumePreferences.isEnabled(),
+            allowRootProgramResume: ProgramResumePreferences.allowRoot(),
+            useOsc7ForResumeCwd: ProgramResumePreferences.useOsc7Fallback()
         )
     }
 }

@@ -44,6 +44,11 @@ public struct DurableSessionState: Codable, Hashable, Sendable {
     public var savedAt: Date
     /// The full-screen program that showed the alternate screen at the save.
     public var alternateScreenProgram: String?
+    /// Verified OSC 7577 program resume record saved for this session.
+    public var resumeProgram: ProgramResumeRecord?
+    /// For remote `endedStates()`, whether an explicit `resumeProgram.cwd`
+    /// currently exists on the remote host. Nil when not applicable or unchecked.
+    public var resumeExplicitCwdExists: Bool?
 
     public init(
         id: String,
@@ -54,7 +59,9 @@ public struct DurableSessionState: Codable, Hashable, Sendable {
         tabName: String? = nil,
         bootID: String? = BootIdentifier.current(),
         savedAt: Date = Date(),
-        alternateScreenProgram: String? = nil
+        alternateScreenProgram: String? = nil,
+        resumeProgram: ProgramResumeRecord? = nil,
+        resumeExplicitCwdExists: Bool? = nil
     ) {
         self.id = id
         self.launch = launch
@@ -65,6 +72,8 @@ public struct DurableSessionState: Codable, Hashable, Sendable {
         self.bootID = bootID
         self.savedAt = savedAt
         self.alternateScreenProgram = alternateScreenProgram
+        self.resumeProgram = resumeProgram
+        self.resumeExplicitCwdExists = resumeExplicitCwdExists
     }
 
     /// The reason for the restore separator, from the boot of the host now.
@@ -100,6 +109,58 @@ public struct DurableStateDirectory: Sendable {
     }
     public func scrollbackURL(for id: String) -> URL {
         folder(for: id).appendingPathComponent("scrollback")
+    }
+    public func resumeURL(for id: String) -> URL {
+        folder(for: id).appendingPathComponent("resume.json")
+    }
+
+    /// Atomically persists an OSC 7577 record with mode 0600 so crashes,
+    /// `kill -9`, and power loss do not lose it.
+    public func writeResume(_ record: ProgramResumeRecord, for id: String) throws {
+        guard SessionDirectory.isValidIdentifier(id) else {
+            throw SessionDirectoryError.noSuchSession(id)
+        }
+        try prepare()
+        let dir = folder(for: id)
+        try Self.makePrivateDirectory(dir)
+        try Self.writePrivate(try SessionDirectory.encoder.encode(record), to: resumeURL(for: id))
+    }
+
+    public func readResume(_ id: String) -> ProgramResumeRecord? {
+        guard
+            SessionDirectory.isValidIdentifier(id),
+            let data = try? Data(contentsOf: resumeURL(for: id)) else {
+            return nil
+        }
+        return try? SessionDirectory.decoder.decode(ProgramResumeRecord.self, from: data)
+    }
+
+    public func removeResume(_ id: String) {
+        guard SessionDirectory.isValidIdentifier(id) else {
+            return
+        }
+        unlink(resumeURL(for: id).path)
+        // If no state.json or scrollback exists, remove the empty directory.
+        let dir = folder(for: id)
+        if let contents = try? FileManager.default.contentsOfDirectory(atPath: dir.path), contents.isEmpty {
+            try? FileManager.default.removeItem(at: dir)
+        }
+    }
+
+    /// Removes all saved OSC 7577 records (both incremental `resume.json` and
+    /// embedded `state.json.resumeProgram`). Called when the user sets Program
+    /// Resume mode to Off.
+    public func removeAllResumes() {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) else {
+            return
+        }
+        for name in names where SessionDirectory.isValidIdentifier(name) {
+            removeResume(name)
+            if var state = readRawState(name), state.resumeProgram != nil {
+                state.resumeProgram = nil
+                try? Self.writePrivate(try SessionDirectory.encoder.encode(state), to: stateURL(for: name))
+            }
+        }
     }
 
     /// Creates the directory with mode 0700, excluded from backups.
@@ -169,13 +230,40 @@ public struct DurableStateDirectory: Sendable {
         }
     }
 
-    public func read(_ id: String) -> DurableSessionState? {
+    private func readRawState(_ id: String) -> DurableSessionState? {
         guard
             SessionDirectory.isValidIdentifier(id),
             let data = try? Data(contentsOf: stateURL(for: id)) else {
             return nil
         }
         return try? SessionDirectory.decoder.decode(DurableSessionState.self, from: data)
+    }
+
+    public func read(_ id: String) -> DurableSessionState? {
+        if var state = readRawState(id) {
+            if state.resumeProgram == nil, let incremental = readResume(id) {
+                state.resumeProgram = incremental
+            }
+            return state
+        }
+        // Crash, kill -9, or power loss: no state.json, but resume.json survived.
+        // Leave bootID nil so callers do not assume this boot, and use the file's
+        // modification time for savedAt (touched hourly for live sessions).
+        if let resume = readResume(id) {
+            let dir = resume.cwd.map { PaneDirectory(path: $0, host: .paneHost, source: .process) }
+            let fileDate = (try? resumeURL(for: id).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                ?? resume.reportedAt
+            return DurableSessionState(
+                id: id,
+                launch: SessionLaunch(executable: "/bin/sh", environment: []),
+                directory: dir,
+                title: resume.executableName,
+                bootID: nil,
+                savedAt: fileDate,
+                resumeProgram: resume
+            )
+        }
+        return nil
     }
 
     /// The saved text of a state, with the header; nil when there is none or
@@ -251,7 +339,9 @@ public struct DurableStateDirectory: Sendable {
         for state: DurableSessionState,
         rowLimit: Int,
         remote: Bool,
-        directoryNotFound: Bool = false
+        directoryNotFound: Bool = false,
+        resumingProgram: String? = nil,
+        resumeDirectoryNotFoundProgram: String? = nil
     ) -> String {
         var text = ""
         if rowLimit > 0, let saved = scrollback(state.id) {
@@ -261,7 +351,9 @@ public struct DurableStateDirectory: Sendable {
             savedAt: state.savedAt,
             reason: state.reason(remote: remote),
             directoryNotFound: directoryNotFound,
-            program: state.alternateScreenProgram
+            program: state.alternateScreenProgram,
+            resumingProgram: resumingProgram,
+            resumeDirectoryNotFoundProgram: resumeDirectoryNotFoundProgram
         )
     }
 

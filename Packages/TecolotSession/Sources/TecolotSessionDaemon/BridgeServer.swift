@@ -149,11 +149,16 @@ final class BridgeServer: @unchecked Sendable {
                                 directoryNotFound: notFound
                             )
                         }
+                        applyApprovedRemoteResume(
+                            launch: launch,
+                            savedState: used,
+                            local: &local
+                        )
                         let record = try directory.create(local, helperPath: helperPath)
-                        if let used {
+                        if let used, launch.preserveRestoreState != true {
                             states.remove(used.id)
                         }
-                        if launch.restoreSessionID != nil {
+                        if launch.restoreSessionID != nil, launch.preserveRestoreState != true {
                             states.prune()
                         }
                         let json = Array(try Self.recordEncoder().encode(record))
@@ -186,6 +191,7 @@ final class BridgeServer: @unchecked Sendable {
                 }
                 workQueue.async { [self] in
                     reply(envelope) {
+                        states.removeResume(message.id)
                         try directory.terminate(message.id, signal: message.signal)
                         endpoint.sendControl(DirectoryDoneMessage(), requestID: requestID)
                     }
@@ -236,6 +242,7 @@ final class BridgeServer: @unchecked Sendable {
         let running = Set(directory.list().filter {
             !$0.exited
         }.map(\.id))
+        let currentUID = UInt32(getuid())
         return states.list()
             .filter {
                 !running.contains($0.id)
@@ -243,8 +250,111 @@ final class BridgeServer: @unchecked Sendable {
             .map { state in
                 var state = state
                 state.launch.environment = []
+                if let resume = state.resumeProgram {
+                    // Spec MUST: discard if user differs.
+                    if !resume.matchesUser(uid: currentUID, username: user.name) {
+                        state.resumeProgram = nil
+                        state.resumeExplicitCwdExists = nil
+                    } else if resume.cwdSource == .explicitCwd, let cwd = resume.cwd {
+                        // Remote cwd check runs on the remote host, never on the Mac.
+                        state.resumeExplicitCwdExists = ProcessDirectory.isDirectory(cwd)
+                    }
+                }
                 return state
             }
+    }
+
+    /// Evaluates a Mac-approved resume record on the remote host before spawning.
+    /// Enforces exact match with saved state, same-user check, root guard,
+    /// remote explicit-cwd check, and positional-parameter launch (no shell source text).
+    private func applyApprovedRemoteResume(
+        launch: RemoteSessionLaunch,
+        savedState: DurableSessionState?,
+        local: inout SessionLaunch
+    ) {
+        guard let approved = launch.approvedResume, !approved.argv.isEmpty else {
+            return
+        }
+        // Root guard on remote host unless explicitly opted in.
+        let allowRoot = launch.allowRootProgramResume ?? false
+        if ProgramResumeHandoff.isRunningAsRootOrElevated() && !allowRoot {
+            return
+        }
+        // Same-user MUST check.
+        let currentUID = UInt32(getuid())
+        guard approved.matchesUser(uid: currentUID, username: user.name) else {
+            return
+        }
+        // When restoring an ended session, require the saved durable state to
+        // exist and match `approved` exactly. Without a restoreSessionID, only
+        // allow an explicit user click from the Ask banner.
+        if launch.restoreSessionID != nil {
+            guard let savedState, savedState.resumeProgram == approved else {
+                return
+            }
+        } else {
+            guard launch.userConfirmedResume == true else {
+                return
+            }
+        }
+        // Spec working-directory precedence (evaluated on the remote host):
+        //   1. explicit cwd key -> if missing, MUST NOT resume
+        //   2. owner's OS cwd (captured at accept time)
+        //   3. OSC 7 directory (only if user opted in)
+        //   4. default shell directory
+        var resolvedCwd: String?
+        switch approved.cwdSource {
+        case .explicitCwd:
+            guard let cwd = approved.cwd, ProcessDirectory.isDirectory(cwd) else {
+                if let savedState {
+                    local.replay = states.replay(
+                        for: savedState,
+                        rowLimit: launch.restoreRows ?? 1_000,
+                        remote: true,
+                        directoryNotFound: false,
+                        resumeDirectoryNotFoundProgram: approved.executableName
+                    )
+                }
+                return
+            }
+            resolvedCwd = cwd
+        case .processCwd:
+            if let cwd = approved.cwd, ProcessDirectory.isDirectory(cwd) {
+                resolvedCwd = cwd
+            }
+        case .osc7:
+            if launch.useOsc7ForResumeCwd == true,
+               let cwd = approved.cwd ?? savedState?.directory?.path,
+               ProcessDirectory.isDirectory(cwd) {
+                resolvedCwd = cwd
+            }
+        case .none:
+            if launch.useOsc7ForResumeCwd == true,
+               let cwd = savedState?.directory?.path,
+               ProcessDirectory.isDirectory(cwd) {
+                resolvedCwd = cwd
+            }
+        }
+        if let resolvedCwd {
+            local.workingDirectory = resolvedCwd
+        }
+        let shell = user.shell.isEmpty ? "/bin/sh" : user.shell
+        let plan = approved.isInitialProcess
+            ? ProgramResumeHandoff.initialProcessLaunch(shell: shell, argv: approved.argv)
+            : ProgramResumeHandoff.fallbackInteractiveLaunch(shell: shell, argv: approved.argv)
+        local.executable = plan.executable
+        local.arguments = plan.arguments
+        local.argv0 = plan.argv0
+        local.initialResumeRecord = approved
+        if let savedState {
+            local.replay = states.replay(
+                for: savedState,
+                rowLimit: launch.restoreRows ?? 1_000,
+                remote: true,
+                directoryNotFound: false,
+                resumingProgram: approved.executableName
+            )
+        }
     }
 
     private func reply(_ envelope: Envelope, body: () throws -> Void) {

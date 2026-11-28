@@ -56,7 +56,9 @@ public enum TerminalEnvironment {
         "TECOLOT_BASH_ENV",
         "TECOLOT_BASH_RCFILE",
         "TECOLOT_BASH_INJECT",
-        "TECOLOT_BASH_UNEXPORT_HISTFILE"
+        "TECOLOT_BASH_UNEXPORT_HISTFILE",
+        "OSC7577_TOKEN",
+        "TECOLOT_RESUME_FILE"
     ]
 
     private static let shellStateVariables: Set<String> = [
@@ -87,6 +89,9 @@ public enum TerminalEnvironment {
 
         staleTerminalVariables.union(shellStateVariables).forEach {
             environment.removeValue(forKey: $0)
+        }
+        for key in Array(environment.keys) where key.hasPrefix("TECOLOT_RESUME_") {
+            environment.removeValue(forKey: key)
         }
 
         // Xcode adds these to the launched app. They can make child commands
