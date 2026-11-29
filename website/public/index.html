@@ -340,10 +340,28 @@
     <div style="font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:0.26em;color:#7E9188;margin-bottom:22px">DOWNLOAD · {{ versionLabel }}</div>
     <h1 class="tec-page-title" style="margin:0;font-size:60px;line-height:1.02;letter-spacing:-0.035em;font-weight:800;color:#F5F1E6">Get Tecolot</h1>
     <p style="margin:26px 0 56px;max-width:600px;font-size:18px;line-height:1.6;color:#A3ADA8">Download the signed and notarized DMG from GitHub Releases. Tecolot requires macOS 15.5 or later.</p>
-    <div style="max-width:560px;border:1px solid #23302A;background:#0D1411;padding:34px 30px;margin-bottom:56px" style-hover="border-color:#3E5148">
-      <div style="font-size:22px;font-weight:600;color:#F5F1E6;margin-bottom:7px">Tecolot for macOS</div>
-      <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#6E7A75;margin-bottom:28px">macOS 15.5+ · signed · notarized</div>
-      <a href="https://github.com/migueldeicaza/tecolot/releases/latest" style="display:inline-block;background:#F1CC7C;color:#0A0F0D;font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:700;padding:14px 22px">VIEW LATEST RELEASE ↗</a>
+    <div class="tec-two-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:28px;max-width:1040px;margin-bottom:56px">
+      <div style="border:1px solid #23302A;background:#0D1411;padding:34px 30px;display:flex;flex-direction:column;justify-content:space-between" style-hover="border-color:#3E5148">
+        <div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;letter-spacing:0.22em;color:#F1CC7C;margin-bottom:10px">STABLE · {{ versionLabel }}</div>
+          <div style="font-size:22px;font-weight:600;color:#F5F1E6;margin-bottom:7px">Tecolot for macOS</div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#6E7A75;margin-bottom:28px">macOS 15.5+ · signed · notarized</div>
+        </div>
+        <div>
+          <a href="https://github.com/migueldeicaza/tecolot/releases/latest" style="display:inline-block;background:#F1CC7C;color:#0A0F0D;font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:700;padding:14px 22px">VIEW LATEST RELEASE ↗</a>
+        </div>
+      </div>
+      <div style="border:1px solid #23302A;background:#0D1411;padding:34px 30px;display:flex;flex-direction:column;justify-content:space-between" style-hover="border-color:#3E5148">
+        <div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;letter-spacing:0.22em;color:#FF9F0A;margin-bottom:10px">PREVIEW · {{ previewVersionLabel }}</div>
+          <div style="font-size:22px;font-weight:600;color:#F5F1E6;margin-bottom:7px">Tecolot Preview</div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#6E7A75;margin-bottom:14px">macOS 15.5+ · signed · notarized</div>
+          <p style="margin:0 0 24px;font-size:14.5px;line-height:1.6;color:#98A29D">Early builds with a separate icon and settings. Installs alongside Tecolot without replacing it.</p>
+        </div>
+        <div>
+          <a href="{{ previewReleaseURL }}" style="display:inline-block;border:1px solid #3E5148;background:#080D0B;color:#F5F1E6;font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:700;padding:14px 22px">VIEW PREVIEW RELEASE ↗</a>
+        </div>
+      </div>
     </div>
     <div class="tec-download-detail" style="border-top:1px solid #1B2721;padding-top:40px;display:grid;grid-template-columns:1fr 1fr;gap:56px">
       <div>
@@ -405,7 +423,7 @@
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props="{}">
 class Component extends DCLogic {
-  state = { page: 'home', shown: 0, copyLabel: 'COPY LINK', version: '' };
+  state = { page: 'home', shown: 0, copyLabel: 'COPY LINK', version: '', previewVersion: '', previewReleaseURL: 'https://github.com/migueldeicaza/tecolot/releases' };
 
   script = [
     { text: 'λ open -a Tecolot', tone: '#E7E3D6' },
@@ -442,6 +460,22 @@ class Component extends DCLogic {
         if (version) this.setState({ version });
       })
       .catch(() => {});
+
+    fetch('./appcast-preview.xml', { cache: 'no-cache' })
+      .then(response => response.ok ? response.text() : Promise.reject(new Error('preview feed unavailable')))
+      .then(xml => {
+        const document = new DOMParser().parseFromString(xml, 'application/xml');
+        const sparkleNS = 'http://www.andymatuschak.org/xml-namespaces/sparkle';
+        const versionNode = document.getElementsByTagNameNS(sparkleNS, 'shortVersionString')[0];
+        const linkNode = document.getElementsByTagNameNS(sparkleNS, 'releaseNotesLink')[0];
+        const previewVersion = versionNode && versionNode.textContent ? versionNode.textContent.trim() : '';
+        const previewReleaseURL = linkNode && linkNode.textContent ? linkNode.textContent.trim() : '';
+        const update = {};
+        if (previewVersion) update.previewVersion = previewVersion;
+        if (previewReleaseURL) update.previewReleaseURL = previewReleaseURL;
+        if (Object.keys(update).length > 0) this.setState(update);
+      })
+      .catch(() => {});
   }
   componentWillUnmount() {
     clearInterval(this.timer);
@@ -476,6 +510,7 @@ class Component extends DCLogic {
   renderVals() {
     const p = this.state.page;
     const versionLabel = this.state.version ? 'v' + this.state.version : 'LATEST';
+    const previewVersionLabel = this.state.previewVersion ? 'v' + this.state.previewVersion : 'PRERELEASE';
     return {
       isHome: p === 'home', isFeatures: p === 'features', isThemes: p === 'themes',
       isDocs: p === 'docs', isDownload: p === 'download',
@@ -483,6 +518,8 @@ class Component extends DCLogic {
       goDocs: this.go('docs'), goDownload: this.go('download'),
       lines: this.script.slice(0, this.state.shown),
       versionLabel,
+      previewVersionLabel,
+      previewReleaseURL: this.state.previewReleaseURL,
       copyLabel: this.state.copyLabel,
       copyRelease: () => {
         if (navigator.clipboard) {

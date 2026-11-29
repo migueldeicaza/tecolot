@@ -3,7 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>SUFeedURL</key>
-	<string>https://tecolot.com/appcast.xml</string>
+	<string>$(TECOLOT_FEED_URL)</string>
+	<key>TecolotReleaseChannel</key>
+	<string>$(TECOLOT_RELEASE_CHANNEL)</string>
 	<key>SUPublicEDKey</key>
 	<string>t9PlgdwMwWdpVF/M+SQM5CpHWlv0unmCMBV8/StKxEA=</string>
 	<key>TecolotCrashReportDSN</key>

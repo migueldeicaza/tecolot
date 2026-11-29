@@ -30,6 +30,7 @@ struct CrashReportEventTests {
         #expect(event["event_id"] as? String == Self.eventID)
         #expect(event["release"] as? String == "com.tirania.Tecolot@1.2+34")
         #expect(event["dist"] as? String == "34")
+        #expect(event["environment"] as? String == "production")
         #expect(event["level"] as? String == "fatal")
         let tags = try #require(event["tags"] as? [String: String])
         #expect(tags["macos_version"] == "27.0.1")
@@ -39,6 +40,15 @@ struct CrashReportEventTests {
         #expect(os["build"] as? String == "26A434")
         let device = try #require(contexts["device"] as? [String: Any])
         #expect(device["model"] as? String == "Mac15,14")
+    }
+
+    @Test func previewBundleUsesPreviewEnvironment() throws {
+        let previewText = CrashReportSamples.ips(bundleIdentifier: "com.tirania.Tecolot.preview")
+        let event = CrashReportEvent.event(for: try Self.report(previewText), eventID: Self.eventID)
+        #expect(event["environment"] as? String == "preview")
+        #expect(event["release"] as? String == "com.tirania.Tecolot.preview@1.2+34")
+        let tags = try #require(event["tags"] as? [String: String])
+        #expect(tags["bundle_id"] == "com.tirania.Tecolot.preview")
     }
 
     @Test func exceptionHasTheCrashedThreadAndMessages() throws {

@@ -45,3 +45,19 @@ jobs:
             -skipPackagePluginValidation \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO
+
+      - name: Build Tecolot Preview
+        run: |
+          xcodebuild build \
+            -project Tecolot.xcodeproj \
+            -scheme Tecolot \
+            -configuration Preview \
+            -destination "platform=macOS" \
+            -skipPackagePluginValidation \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO
+
+          plist="$RUNNER_TEMP/DerivedData/Build/Products/Preview/Tecolot Preview.app/Contents/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = "com.tirania.Tecolot.preview"
+          test "$(plutil -extract SUFeedURL raw "$plist")" = "https://tecolot.com/appcast-preview.xml"
+          test "$(plutil -extract TecolotReleaseChannel raw "$plist")" = "preview"

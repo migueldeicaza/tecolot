@@ -124,7 +124,7 @@ nonisolated enum CrashReportEvent {
             "level": "fatal",
             "release": "\(bundleIdentifier)@\(version)+\(build)",
             "dist": build,
-            "environment": "production",
+            "environment": environment(for: bundleIdentifier),
             "tags": [
                 Tag.appVersion: version,
                 Tag.buildNumber: build,
@@ -320,6 +320,11 @@ nonisolated enum CrashReportEvent {
                 ])
             }
         }
+    }
+
+    /// Sentry environment derived from the app's bundle identifier.
+    static func environment(for bundleIdentifier: String) -> String {
+        bundleIdentifier.lowercased().hasSuffix(".preview") ? "preview" : "production"
     }
 
     static func hex(_ value: UInt64) -> String {

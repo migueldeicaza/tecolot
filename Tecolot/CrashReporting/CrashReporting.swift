@@ -230,12 +230,13 @@ private struct CrashReportNoticeView: View {
                 .font(.title2)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
+            let appName = ReleaseChannel.current.appDisplayName
             VStack(alignment: .leading, spacing: 6) {
-                Text("Tecolot quit unexpectedly")
+                Text("\(appName) quit unexpectedly")
                     .font(.headline)
                 Text(count == 1
-                     ? "macOS saved a crash report on this Mac. Tecolot did not send it."
-                     : "macOS saved \(count) crash reports on this Mac. Tecolot did not send them.")
+                     ? "macOS saved a crash report on this Mac. \(appName) did not send it."
+                     : "macOS saved \(count) crash reports on this Mac. \(appName) did not send them.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

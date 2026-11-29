@@ -215,11 +215,44 @@ public enum RuntimeDirectory {
         return url
     }
 
+    /// The runtime directory folder name for a channel or bundle identifier.
+    ///
+    /// Stable keeps `tecolot` so running sessions survive updates; Preview and
+    /// Debug use separate directories so side-by-side apps never see or
+    /// terminate each other's session helpers.
+    public static func defaultDirectoryName(infoChannel: String?, bundleIdentifier: String?) -> String {
+        if let channel = infoChannel?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            switch channel {
+            case "preview":
+                return "tecolot-preview"
+            case "debug":
+                return "tecolot-debug"
+            case "stable":
+                return "tecolot"
+            default:
+                break
+            }
+        }
+        if let bundleID = bundleIdentifier?.lowercased() {
+            if bundleID.hasSuffix(".preview") {
+                return "tecolot-preview"
+            }
+            if bundleID.hasSuffix(".debug") {
+                return "tecolot-debug"
+            }
+        }
+        return "tecolot"
+    }
+
     public static func defaultLocation() -> URL {
         if let override = ProcessInfo.processInfo.environment["TECOLOT_RUNTIME_DIR"], !override.isEmpty {
             return URL(fileURLWithPath: override, isDirectory: true)
         }
         #if canImport(Darwin)
+            let directoryName = defaultDirectoryName(
+                infoChannel: Bundle.main.object(forInfoDictionaryKey: "TecolotReleaseChannel") as? String,
+                bundleIdentifier: Bundle.main.bundleIdentifier
+            )
             var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
             if confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count) > 0 {
                 let temporary = String(
@@ -231,9 +264,9 @@ public enum RuntimeDirectory {
                     as: UTF8.self
                 )
                 return URL(fileURLWithPath: temporary, isDirectory: true)
-                    .appendingPathComponent("tecolot", isDirectory: true)
+                    .appendingPathComponent(directoryName, isDirectory: true)
             }
-            return URL(fileURLWithPath: "/tmp/tecolot-\(getuid())", isDirectory: true)
+            return URL(fileURLWithPath: "/tmp/\(directoryName)-\(getuid())", isDirectory: true)
         #else
             return URL(fileURLWithPath: "/tmp/tecolot-\(getuid())", isDirectory: true)
         #endif

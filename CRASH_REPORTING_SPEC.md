@@ -110,8 +110,9 @@ Console**, **Show in Finder**, **Copy Sentry ID**, and **Delete…**.
 - When Sentry accepts the report but the record cannot be written, the
   success alert shows the Sentry ID and a warning. It is not an error.
 - The request goes to the envelope endpoint of the DSN in Info.plist
-  (`TecolotCrashReportDSN`, set only in the Release configuration) with an
-  ephemeral `URLSession` and no cookies. Tecolot does not retry. A `429`
+  (`TecolotCrashReportDSN`, set in the Release and Preview configurations) with an
+  ephemeral `URLSession` and no cookies. Preview reports set Sentry `environment`
+  to `preview`; Stable reports set `production`. Tecolot does not retry. A `429`
   shows the clamped `Retry-After` time.
 - **Export…** copies the original `.ips` file. The UI says that this file
   also has register values and identifiers of the Mac.

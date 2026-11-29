@@ -33,6 +33,7 @@ enum SettingID: String, CaseIterable, Hashable {
     case generalSectionUpdates
     case generalCheckForUpdates
     case generalDownloadUpdates
+    case generalReleaseChannel
 
     // Tabs
     case pageTabs
@@ -382,6 +383,11 @@ extension SettingID {
             return settingEntry(self, .general, in: .generalSectionUpdates, "Download updates automatically",
                            "Download new versions when Tecolot finds them.",
                            keywords: ["software update", "auto update", "install updates"], requiresUpdater: true)
+        case .generalReleaseChannel:
+            return settingEntry(self, .general, in: .generalSectionUpdates, "Release channel",
+                           "See whether this is Stable or Preview, and install or open the other channel.",
+                           keywords: ["beta", "preview", "stable", "channel", "early access", "test"],
+                           requiresUpdater: true)
 
         // MARK: Tabs
         case .pageTabs:

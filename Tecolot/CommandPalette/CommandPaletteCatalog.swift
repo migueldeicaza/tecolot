@@ -1399,7 +1399,7 @@ final class CommandPaletteCatalog {
         rows.append(PaletteRow(
             id: "cmd.app.about",
             section: "App",
-            style: .standard(title: "About Tecolot", accessory: .none),
+            style: .standard(title: "About \(ReleaseChannel.current.appDisplayName)", accessory: .none),
             keywords: ["version", "info"]
         ) {
             NSApp.orderFrontStandardAboutPanel(nil)

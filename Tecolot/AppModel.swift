@@ -50,7 +50,8 @@ final class AppModel {
         let backups = applicationSupport.appendingPathComponent("Backups")
         let legacyMigrationIssue = Self.migrateLegacyApplicationSupport(
             to: applicationSupport,
-            allowExistingEmptyDestination: false
+            allowExistingEmptyDestination: false,
+            channel: ReleaseChannel.current
         )
 
         do {
@@ -106,7 +107,8 @@ final class AppModel {
             retryLegacyMigration: {
                 Self.migrateLegacyApplicationSupport(
                     to: applicationSupport,
-                    allowExistingEmptyDestination: true
+                    allowExistingEmptyDestination: true,
+                    channel: ReleaseChannel.current
                 )
             }
         )
@@ -125,12 +127,21 @@ final class AppModel {
         )
     }
 
+    /// Preview starts with a clean slate and never imports legacy store data.
+    nonisolated static func shouldMigrateLegacyApplicationSupport(for channel: ReleaseChannel) -> Bool {
+        channel != .preview
+    }
+
     /// Copies the legacy store once. Do not merge it into an existing store,
     /// because both stores can contain a profile with the same name.
     private static func migrateLegacyApplicationSupport(
         to destination: URL,
-        allowExistingEmptyDestination: Bool
+        allowExistingEmptyDestination: Bool,
+        channel: ReleaseChannel
     ) -> PersistenceIssue? {
+        guard shouldMigrateLegacyApplicationSupport(for: channel) else {
+            return nil
+        }
         let fileManager = FileManager.default
         guard
             let applicationSupport = fileManager.urls(

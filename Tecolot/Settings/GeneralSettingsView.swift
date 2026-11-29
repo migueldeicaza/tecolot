@@ -1,3 +1,4 @@
+import AppKit
 import Sparkle
 import SwiftUI
 
@@ -21,6 +22,7 @@ struct GeneralSettingsView: View {
     @AppStorage(TabStripPreferences.trackRunningProgramsKey) private var trackRunningPrograms = TabStripPreferences.trackRunningProgramsDefault
     @AppStorage(InsertPathHistory.showsRecentPathsKey) private var showInsertPathRecentPaths = InsertPathHistory.showsRecentPathsDefault
     @State private var errorMessage: String?
+    @State private var siblingAppURL: URL?
 
     @MainActor
     init(groups: TerminalWindowManager? = nil, secureKeyboardEntry: SecureKeyboardEntry? = nil) {
@@ -159,17 +161,44 @@ struct GeneralSettingsView: View {
                     .settingsAnchor(.generalTrackRunningPrograms)
             }
             if UpdaterModel.shared.updatesEnabled {
+                let channel = ReleaseChannel.current
                 Section(SettingID.generalSectionUpdates.title) {
                     Toggle(SettingID.generalCheckForUpdates.title, isOn: automaticUpdateChecksBinding)
                         .settingsAnchor(.generalCheckForUpdates)
                     Toggle(SettingID.generalDownloadUpdates.title, isOn: automaticUpdateDownloadsBinding)
                         .disabled(!updater.automaticallyChecksForUpdates)
                         .settingsAnchor(.generalDownloadUpdates)
+                    LabeledContent(SettingID.generalReleaseChannel.title) {
+                        HStack(spacing: 12) {
+                            Text(channel.displayName)
+                                .foregroundStyle(.secondary)
+                            if let sibling = channel.sibling {
+                                Button(siblingAppURL != nil ? "Open \(sibling.appDisplayName)" : "Install \(sibling.appDisplayName)…") {
+                                    channel.openOrInstallSibling()
+                                }
+                            }
+                        }
+                    }
+                    .settingsAnchor(.generalReleaseChannel)
+                    Text(
+                        channel == .preview
+                            ? "You are running a preview build. Stable Tecolot installs alongside it with separate settings."
+                            : "Tecolot Preview installs alongside Tecolot with separate settings so you can try early changes safely."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .settingsAnchor(.generalReleaseChannel)
                 }
             }
         }
         .formStyle(.grouped)
         .padding()
+        .onAppear {
+            refreshSiblingChannelState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshSiblingChannelState()
+        }
         .alert("Could Not Change Default Profile", isPresented: errorPresentation) {
             Button("OK") {
                 errorMessage = nil
@@ -247,6 +276,10 @@ struct GeneralSettingsView: View {
                 TerminalSessionRegistry.shared.setUseMetalRenderer(enabled)
             }
         )
+    }
+
+    private func refreshSiblingChannelState() {
+        siblingAppURL = ReleaseChannel.current.siblingApplicationURL()
     }
 
     private var errorPresentation: Binding<Bool> {

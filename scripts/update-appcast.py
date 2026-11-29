@@ -14,16 +14,29 @@ import xml.etree.ElementTree as ElementTree
 
 SPARKLE_NAMESPACE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 
+CHANNEL_METADATA = {
+    "stable": {
+        "title": "Tecolot",
+        "link": "https://tecolot.com/appcast.xml",
+        "description": "Updates for Tecolot, a native terminal for macOS.",
+    },
+    "preview": {
+        "title": "Tecolot Preview",
+        "link": "https://tecolot.com/appcast-preview.xml",
+        "description": "Preview updates for Tecolot, a native terminal for macOS.",
+    },
+}
+
 EMPTY_APPCAST = """<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="{namespace}">
   <channel>
-    <title>Tecolot</title>
-    <link>https://tecolot.com/appcast.xml</link>
-    <description>Updates for Tecolot, a native terminal for macOS.</description>
+    <title>{title}</title>
+    <link>{link}</link>
+    <description>{description}</description>
     <language>en</language>
   </channel>
 </rss>
-""".format(namespace=SPARKLE_NAMESPACE)
+"""
 
 
 def sparkle(name):
@@ -33,8 +46,10 @@ def sparkle(name):
 def parse_arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--appcast", required=True, type=pathlib.Path)
+    parser.add_argument("--channel", choices=("stable", "preview"), default="stable",
+                        help="Release channel used for feed metadata and logging.")
     parser.add_argument("--version", required=True,
-                        help="Marketing version, such as 0.0.15.")
+                        help="Marketing version, such as 0.0.15 or 1.0.0-preview.1.")
     parser.add_argument("--build", required=True,
                         help="CFBundleVersion. Sparkle compares this, not --version.")
     parser.add_argument("--url", required=True, help="Download URL of the archive.")
@@ -71,9 +86,13 @@ def main():
     arguments = parse_arguments()
     ElementTree.register_namespace("sparkle", SPARKLE_NAMESPACE)
 
+    metadata = CHANNEL_METADATA[arguments.channel]
+
     if not arguments.appcast.exists():
         arguments.appcast.parent.mkdir(parents=True, exist_ok=True)
-        arguments.appcast.write_text(EMPTY_APPCAST)
+        arguments.appcast.write_text(
+            EMPTY_APPCAST.format(namespace=SPARKLE_NAMESPACE, **metadata)
+        )
 
     tree = ElementTree.parse(arguments.appcast)
     channel = tree.getroot().find("channel")
@@ -100,7 +119,7 @@ def main():
     ElementTree.indent(tree, space="  ")
     tree.write(arguments.appcast, encoding="utf-8", xml_declaration=True)
     arguments.appcast.write_text(arguments.appcast.read_text().rstrip("\n") + "\n")
-    print(f"Added Tecolot {arguments.version} (build {arguments.build}) to {arguments.appcast}.")
+    print(f"Added {metadata['title']} {arguments.version} (build {arguments.build}) to {arguments.appcast}.")
 
 
 if __name__ == "__main__":

@@ -535,7 +535,7 @@ struct TerminalCommands: Commands {
 struct AppInfoCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
-            Button("About Tecolot") {
+            Button("About \(ReleaseChannel.current.appDisplayName)") {
                 let credits = NSAttributedString(
                     string: "A native terminal built with SwiftTerm.\n"
                         + "Copyright © 2026 Miguel de Icaza.\n\n"

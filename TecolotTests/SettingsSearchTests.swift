@@ -127,8 +127,10 @@ struct SettingsSearchTests {
 
     @Test func rowsThatCannotExistAreLeftOut() {
         #expect(ids("updates").contains(.generalCheckForUpdates))
+        #expect(ids("preview").contains(.generalReleaseChannel))
         let noUpdater = SettingsSearchContext(updatesEnabled: false)
         #expect(!ids("update", context: noUpdater).contains { $0.entry.requiresUpdater })
+        #expect(!ids("preview", context: noUpdater).contains(.generalReleaseChannel))
 
         #expect(ids("cursor").contains(.appearanceCursor))
         let noProfiles = SettingsSearchContext(profilesAreEmpty: true)

@@ -4,9 +4,23 @@ on:
   push:
     tags:
       - "*"
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Release channel"
+        type: choice
+        required: true
+        default: preview
+        options:
+          - preview
+          - stable
+      version:
+        description: "Version without leading v (e.g. 1.0.0-preview.1 or 1.0.0)"
+        type: string
+        required: true
 
 permissions:
-  # contents: the release assets and the appcast commit.
+  # contents: the release tag (for workflow_dispatch), release assets, and appcast commit.
   # actions: asking the website workflow to publish the appcast. An explicit
   # permissions block is a whitelist, so this has to be named or the dispatch
   # comes back as HTTP 403.
@@ -14,7 +28,7 @@ permissions:
   actions: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name == 'workflow_dispatch' && (startsWith(inputs.version, 'v') && inputs.version || format('v{0}', inputs.version)) || (startsWith(github.ref_name, 'v') && github.ref_name || format('v{0}', github.ref_name)) }}
   cancel-in-progress: false
 
 jobs:
@@ -38,9 +52,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Validate tag and secrets
+      - name: Validate tag, channel, and secrets
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_VERSION: ${{ inputs.version }}
           P12_BASE64: ${{ secrets.DEVELOPER_ID_APPLICATION_P12_BASE64 }}
           P12_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_P12_PASSWORD }}
           NOTARY_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
@@ -50,9 +67,37 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v?[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
-            echo "Use a version tag such as v1.0.0 or v1.0.0-beta.1." >&2
-            exit 1
+          semver_pattern='^v?[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$'
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            raw_version="${INPUT_VERSION#v}"
+            tag_name="v$raw_version"
+            if [[ ! "$tag_name" =~ $semver_pattern ]]; then
+              echo "Invalid version '$INPUT_VERSION'. Use a version such as 1.0.0 or 1.0.0-preview.1." >&2
+              exit 1
+            fi
+            if [[ "$INPUT_CHANNEL" == "preview" && "$raw_version" != *-* ]]; then
+              echo "Preview channel requires a prerelease suffix (for example 1.0.0-preview.1)." >&2
+              exit 1
+            fi
+            if [[ "$INPUT_CHANNEL" == "stable" && "$raw_version" == *-* ]]; then
+              echo "Stable channel must not include a prerelease suffix (got $INPUT_VERSION)." >&2
+              exit 1
+            fi
+            if git rev-parse -q --verify "refs/tags/$tag_name" >/dev/null; then
+              existing_commit="$(git rev-parse "refs/tags/$tag_name^{commit}")"
+              if [[ "$existing_commit" != "$GITHUB_SHA" ]]; then
+                echo "Tag $tag_name already exists and points to $existing_commit (expected $GITHUB_SHA)." >&2
+                exit 1
+              fi
+              echo "Tag $tag_name already exists at $GITHUB_SHA; continuing re-run."
+            fi
+          else
+            tag_name="$GITHUB_REF_NAME"
+            if [[ ! "$tag_name" =~ $semver_pattern ]]; then
+              echo "Use a version tag such as v1.0.0 or v1.0.0-preview.1." >&2
+              exit 1
+            fi
           fi
 
           for variable in \
@@ -69,15 +114,48 @@ jobs:
             fi
           done
 
-          release_version="${GITHUB_REF_NAME#v}"
-          echo "RELEASE_VERSION=$release_version" >> "$GITHUB_ENV"
+          release_version="${tag_name#v}"
           # Apple's marketing version must contain only the numeric version.
-          echo "MARKETING_VERSION=${release_version%%-*}" >> "$GITHUB_ENV"
+          marketing_version="${release_version%%-*}"
+
           if [[ "$release_version" == *-* ]]; then
-            echo "IS_PRERELEASE=true" >> "$GITHUB_ENV"
+            channel="preview"
+            is_prerelease="true"
+            build_configuration="Preview"
+            app_name="Tecolot Preview"
+            artifact_prefix="Tecolot-Preview"
+            appcast_path="website/public/appcast-preview.xml"
+            release_title="Tecolot Preview $release_version"
+            expected_bundle_id="com.tirania.Tecolot.preview"
+            expected_feed_url="https://tecolot.com/appcast-preview.xml"
           else
-            echo "IS_PRERELEASE=false" >> "$GITHUB_ENV"
+            channel="stable"
+            is_prerelease="false"
+            build_configuration="Release"
+            app_name="Tecolot"
+            artifact_prefix="Tecolot"
+            appcast_path="website/public/appcast.xml"
+            release_title="Tecolot $release_version"
+            expected_bundle_id="com.tirania.Tecolot"
+            expected_feed_url="https://tecolot.com/appcast.xml"
           fi
+
+          {
+            echo "TAG_NAME=$tag_name"
+            echo "RELEASE_VERSION=$release_version"
+            echo "MARKETING_VERSION=$marketing_version"
+            echo "CHANNEL=$channel"
+            echo "IS_PRERELEASE=$is_prerelease"
+            echo "BUILD_CONFIGURATION=$build_configuration"
+            echo "APP_NAME=$app_name"
+            echo "ARTIFACT_PREFIX=$artifact_prefix"
+            echo "APPCAST_PATH=$appcast_path"
+            echo "RELEASE_TITLE=$release_title"
+            echo "EXPECTED_BUNDLE_ID=$expected_bundle_id"
+            echo "EXPECTED_FEED_URL=$expected_feed_url"
+          } >> "$GITHUB_ENV"
+
+          echo "Releasing $release_title (channel=$channel, config=$build_configuration, tag=$tag_name)"
 
       - name: Import Developer ID certificate
         shell: bash
@@ -122,13 +200,14 @@ jobs:
         run: |
           set -euo pipefail
 
+          archive_path="$RUNNER_TEMP/$APP_NAME.xcarchive"
           xcodebuild archive \
             -project Tecolot.xcodeproj \
             -scheme Tecolot \
-            -configuration Release \
+            -configuration "$BUILD_CONFIGURATION" \
             -destination "generic/platform=macOS" \
             -skipPackagePluginValidation \
-            -archivePath "$RUNNER_TEMP/Tecolot.xcarchive" \
+            -archivePath "$archive_path" \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY="$SIGNING_IDENTITY" \
             DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" \
@@ -136,7 +215,7 @@ jobs:
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             OTHER_CODE_SIGN_FLAGS="--timestamp"
 
-          echo "ARCHIVE_PATH=$RUNNER_TEMP/Tecolot.xcarchive" >> "$GITHUB_ENV"
+          echo "ARCHIVE_PATH=$archive_path" >> "$GITHUB_ENV"
 
       - name: Export signed app
         shell: bash
@@ -153,27 +232,47 @@ jobs:
             -exportOptionsPlist scripts/ExportOptions.plist \
             -exportPath "$export_path"
 
-          app_path="$export_path/Tecolot.app"
+          app_path="$export_path/$APP_NAME.app"
           scripts/check-signing.sh "$app_path"
           echo "APP_PATH=$app_path" >> "$GITHUB_ENV"
 
-      - name: Check crash report settings and collect dSYMs
+      - name: Check channel metadata, crash report settings, and dSYMs
         shell: bash
         run: |
           set -euo pipefail
 
-          binary="$APP_PATH/Contents/MacOS/Tecolot"
+          info_plist="$APP_PATH/Contents/Info.plist"
+          binary="$APP_PATH/Contents/MacOS/$APP_NAME"
+
+          bundle_id="$(plutil -extract CFBundleIdentifier raw "$info_plist" 2>/dev/null || true)"
+          if [[ "$bundle_id" != "$EXPECTED_BUNDLE_ID" ]]; then
+            echo "Expected CFBundleIdentifier=$EXPECTED_BUNDLE_ID, got '$bundle_id'." >&2
+            exit 1
+          fi
+
+          feed_url="$(plutil -extract SUFeedURL raw "$info_plist" 2>/dev/null || true)"
+          if [[ "$feed_url" != "$EXPECTED_FEED_URL" ]]; then
+            echo "Expected SUFeedURL=$EXPECTED_FEED_URL, got '$feed_url'." >&2
+            exit 1
+          fi
+
+          plist_channel="$(plutil -extract TecolotReleaseChannel raw "$info_plist" 2>/dev/null || true)"
+          if [[ "$plist_channel" != "$CHANNEL" ]]; then
+            echo "Expected TecolotReleaseChannel=$CHANNEL, got '$plist_channel'." >&2
+            exit 1
+          fi
+
           # Settings > Crash Reports has a Submit button only when the
-          # Release build has a Sentry DSN.
-          dsn="$(plutil -extract TecolotCrashReportDSN raw "$APP_PATH/Contents/Info.plist" 2>/dev/null || true)"
+          # build has a Sentry DSN.
+          dsn="$(plutil -extract TecolotCrashReportDSN raw "$info_plist" 2>/dev/null || true)"
           if [[ "$dsn" != https://*@*/* ]]; then
             echo "Info.plist has no valid TecolotCrashReportDSN." >&2
             exit 1
           fi
 
-          dsym="$ARCHIVE_PATH/dSYMs/Tecolot.app.dSYM"
+          dsym="$ARCHIVE_PATH/dSYMs/$APP_NAME.app.dSYM"
           if [[ ! -d "$dsym" ]]; then
-            echo "The archive has no Tecolot.app.dSYM." >&2
+            echo "The archive has no $APP_NAME.app.dSYM." >&2
             exit 1
           fi
 
@@ -194,7 +293,7 @@ jobs:
             fi
           done
 
-          dsym_zip="$RUNNER_TEMP/Tecolot-$RELEASE_VERSION-dSYMs.zip"
+          dsym_zip="$RUNNER_TEMP/$ARTIFACT_PREFIX-$RELEASE_VERSION-dSYMs.zip"
           ditto -c -k --sequesterRsrc --keepParent "$ARCHIVE_PATH/dSYMs" "$dsym_zip"
           echo "DSYM_ZIP_PATH=$dsym_zip" >> "$GITHUB_ENV"
 
@@ -221,7 +320,7 @@ jobs:
           echo "$SENTRY_CLI_SHA256  $sentry_cli" | shasum -a 256 -c -
           chmod +x "$sentry_cli"
 
-          dsym="$ARCHIVE_PATH/dSYMs/Tecolot.app.dSYM"
+          dsym="$ARCHIVE_PATH/dSYMs/$APP_NAME.app.dSYM"
           id_arguments=()
           while read -r uuid; do
             id_arguments+=(--id "$uuid")
@@ -254,7 +353,7 @@ jobs:
           printf '%s' "$NOTARY_KEY_BASE64" | base64 --decode > "$notary_key_path"
           echo "NOTARY_KEY_PATH=$notary_key_path" >> "$GITHUB_ENV"
 
-          submission_path="$RUNNER_TEMP/Tecolot-notarize.zip"
+          submission_path="$RUNNER_TEMP/$ARTIFACT_PREFIX-notarize.zip"
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$submission_path"
 
           # A ticket cannot be stapled to a ZIP, so the app is the staple target.
@@ -266,7 +365,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          zip_path="$RUNNER_TEMP/Tecolot-$RELEASE_VERSION.zip"
+          zip_path="$RUNNER_TEMP/$ARTIFACT_PREFIX-$RELEASE_VERSION.zip"
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$zip_path"
           echo "ZIP_PATH=$zip_path" >> "$GITHUB_ENV"
 
@@ -275,8 +374,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          dmg_path="$RUNNER_TEMP/Tecolot-$RELEASE_VERSION.dmg"
-          scripts/create-dmg.sh "$APP_PATH" "$dmg_path" "Tecolot $RELEASE_VERSION"
+          dmg_path="$RUNNER_TEMP/$ARTIFACT_PREFIX-$RELEASE_VERSION.dmg"
+          scripts/create-dmg.sh "$APP_PATH" "$dmg_path" "$RELEASE_TITLE"
           codesign \
             --force \
             --sign "$SIGNING_IDENTITY" \
@@ -336,12 +435,37 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Tecolot-${{ env.RELEASE_VERSION }}
+          name: ${{ env.ARTIFACT_PREFIX }}-${{ env.RELEASE_VERSION }}
           path: |
             ${{ env.DMG_PATH }}
             ${{ env.ZIP_PATH }}
             ${{ env.DSYM_ZIP_PATH }}
           if-no-files-found: error
+
+      - name: Push release tag
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          # Push the tag only after archive, signing, and notarization succeed so
+          # a failed run leaves no stray tag on origin and can be re-run cleanly.
+          git fetch origin --tags
+          if git rev-parse -q --verify "refs/tags/$TAG_NAME" >/dev/null; then
+            existing_commit="$(git rev-parse "refs/tags/$TAG_NAME^{commit}")"
+            if [[ "$existing_commit" != "$GITHUB_SHA" ]]; then
+              echo "Tag $TAG_NAME already exists on origin at $existing_commit (expected $GITHUB_SHA)." >&2
+              exit 1
+            fi
+            echo "Tag $TAG_NAME already points at $GITHUB_SHA on origin."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG_NAME" "$GITHUB_SHA" -m "Release $TAG_NAME"
+            git push origin "refs/tags/$TAG_NAME"
+          fi
 
       - name: Create GitHub release
         shell: bash
@@ -355,24 +479,23 @@ jobs:
             release_flags+=(--latest=false)
           fi
 
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             if [[ "$IS_PRERELEASE" == true ]]; then
-              gh release edit "$GITHUB_REF_NAME" "${release_flags[@]}"
+              gh release edit "$TAG_NAME" "${release_flags[@]}"
             fi
-            gh release upload "$GITHUB_REF_NAME" "$DMG_PATH" "$ZIP_PATH" "$DSYM_ZIP_PATH" --clobber
+            gh release upload "$TAG_NAME" "$DMG_PATH" "$ZIP_PATH" "$DSYM_ZIP_PATH" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" \
+            gh release create "$TAG_NAME" \
               "$DMG_PATH" \
               "$ZIP_PATH" \
               "$DSYM_ZIP_PATH" \
               --verify-tag \
               --generate-notes \
-              --title "Tecolot $RELEASE_VERSION" \
+              --title "$RELEASE_TITLE" \
               "${release_flags[@]}"
           fi
 
       - name: Publish appcast
-        if: env.IS_PRERELEASE == 'false'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -380,9 +503,9 @@ jobs:
           set -euo pipefail
 
           # The appcast points at the release assets, so it is published only
-          # after they exist. Until this commit lands, running copies of Tecolot
-          # see the previous release and nothing breaks.
-          download_url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$(basename "$ZIP_PATH")"
+          # after they exist. Until this commit lands, running copies see the
+          # previous release and nothing breaks.
+          download_url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG_NAME/$(basename "$ZIP_PATH")"
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -393,17 +516,18 @@ jobs:
             git checkout -B appcast-update origin/main
 
             python3 scripts/update-appcast.py \
-              --appcast website/public/appcast.xml \
+              --appcast "$APPCAST_PATH" \
+              --channel "$CHANNEL" \
               --version "$RELEASE_VERSION" \
               --build "$GITHUB_RUN_NUMBER" \
               --url "$download_url" \
               --length "$SPARKLE_LENGTH" \
               --signature "$SPARKLE_SIGNATURE" \
               --minimum-system-version 15.5.0 \
-              --release-notes-link "https://github.com/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME"
+              --release-notes-link "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG_NAME"
 
-            git add website/public/appcast.xml
-            git commit -m "Appcast: Tecolot $RELEASE_VERSION"
+            git add "$APPCAST_PATH"
+            git commit -m "Appcast ($CHANNEL): $RELEASE_TITLE"
             if git push origin HEAD:main; then
               published=true
               break
