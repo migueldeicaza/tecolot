@@ -188,6 +188,12 @@ Tecolot requires **macOS 15.5 or later**.
 Release builds are signed and notarized. Tecolot can use Sparkle to check for
 and install later updates.
 
+Early builds are also available on the **Preview** channel (`Tecolot Preview.app`).
+Preview installs alongside Tecolot with a separate icon, settings, session
+directory, and update feed so you can test changes without affecting your main
+install. Download it from [tecolot.com/#download](https://tecolot.com/#download)
+or from **Settings > General > Updates**.
+
 ## Get started
 
 Tecolot opens your login shell when it starts. Open **Tecolot > Settings** to
@@ -316,6 +322,8 @@ symbolicate a report.
   discussion.
 - Pull requests are welcome. Build the application and run the test suite
   before you submit a change.
+- Maintainers cutting Stable or Preview releases can follow
+  [RELEASING.md](RELEASING.md).
 
 ## License
 
