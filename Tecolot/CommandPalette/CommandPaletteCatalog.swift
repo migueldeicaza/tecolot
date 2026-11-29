@@ -772,6 +772,20 @@ final class CommandPaletteCatalog {
             return .dismiss(restoreFocus: true)
         })
 
+        if pane.canInsertPath {
+            rows.append(PaletteRow(
+                id: "cmd.pane.insertPath",
+                section: "Pane",
+                style: .standard(title: "Insert Path…", accessory: shortcutAccessory(.insertPath)),
+                keywords: ["insert path", "file", "folder", "directory", "cursor", "type", "paste", "complete", "browse"]
+            ) { [weak owner] in
+                DispatchQueue.main.async {
+                    owner?.toggleInsertPath()
+                }
+                return .dismiss(restoreFocus: false)
+            })
+        }
+
         rows.append(PaletteRow(
             id: "cmd.pane.clear",
             section: "Pane",

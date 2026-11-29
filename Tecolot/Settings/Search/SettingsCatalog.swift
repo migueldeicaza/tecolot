@@ -26,6 +26,7 @@ enum SettingID: String, CaseIterable, Hashable {
     case generalNewTabsCurrentDirectory
     case generalNewTabsCurrentProfile
     case generalSecureKeyboardEntry
+    case generalInsertPathRecentPaths
     case generalCopyOnSelection
     case generalUseMetal
     case generalTrackRunningPrograms
@@ -354,6 +355,10 @@ extension SettingID {
             return settingEntry(self, .general, "Secure keyboard entry",
                            "Stop other apps from reading what you type.",
                            keywords: ["input", "password", "keylogger", "secure input", "privacy", "security"])
+        case .generalInsertPathRecentPaths:
+            return settingEntry(self, .general, "Show recently used paths",
+                           "Lists recently chosen paths first in Insert Path.",
+                           keywords: ["insert path", "recents", "recent files", "history", "mru", "path browser", "folder", "files"])
         case .generalCopyOnSelection:
             return settingEntry(self, .general, "Copy on selection",
                            "Copy text to the clipboard when you finish selecting it.",

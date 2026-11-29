@@ -489,6 +489,12 @@ struct TerminalCommands: Commands {
             }
             .appShortcut(.pasteEscaped, store: shortcuts)
             .disabled(!isEnabled)
+
+            Button("Insert Path…") {
+                insertPath()
+            }
+            .appShortcut(.insertPath, store: shortcuts)
+            .disabled(!isEnabled)
         }
     }
 
@@ -517,6 +523,12 @@ struct TerminalCommands: Commands {
         }
         let escaped = "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
         controller?.sendLiteralText(escaped)
+    }
+
+    private func insertPath() {
+        TerminalWindowCommandTarget.resolve(keyWindow: NSApp.keyWindow, mainWindow: NSApp.mainWindow)?
+            .terminal?
+            .toggleInsertPath()
     }
 }
 
@@ -565,7 +577,8 @@ struct TecolotApp: App {
         UserDefaults.standard.register(defaults: [
             TabSelectionCommands.useCommandDigitsForTabsKey: TabSelectionCommands.useCommandDigitsForTabsDefault,
             StartupGroups.startupModeKey: StartupGroups.startupModeDefault,
-            TerminalSessionController.useMetalRendererKey: TerminalSessionController.useMetalRendererDefault
+            TerminalSessionController.useMetalRendererKey: TerminalSessionController.useMetalRendererDefault,
+            InsertPathHistory.showsRecentPathsKey: InsertPathHistory.showsRecentPathsDefault
         ])
     }
 

@@ -86,6 +86,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
     private var trafficLightRetryCount = 0
     var groupPresenter: any GroupSwitcherPresenting = GroupSwitcherPanel()
     var commandPalettePresenter: any CommandPalettePresenting = CommandPalettePanel()
+    var insertPathPresenter: any InsertPathPresenting = InsertPathPanel()
     private let resumeRemotePrompts: @MainActor () -> Void
 
     init(group: TerminalTabGroup, manager: TerminalWindowManager, defaults: UserDefaults = .standard, resumeRemotePrompts: @escaping @MainActor () -> Void = {
@@ -774,6 +775,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
 
     func closeWindow() {
         commandPalettePresenter.dismiss(restoreFocus: false)
+        insertPathPresenter.dismiss(restoreFocus: false)
         for tab in mountedTabs {
             tab.hostView.removeFromSuperview()
         }
@@ -788,6 +790,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
 
     func windowWillClose(_ notification: Notification) {
         commandPalettePresenter.dismiss(restoreFocus: false)
+        insertPathPresenter.dismiss(restoreFocus: false)
         manager.closeWindow(self)
     }
 
@@ -880,10 +883,25 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
         groupPresenter.present(for: self, manager: manager, anchor: tabBar.groupButton)
     }
     func toggleCommandPalette(initialScope: PaletteScope = .root) {
+        insertPathPresenter.dismiss(restoreFocus: false)
         commandPalettePresenter.present(for: self, manager: manager, initialScope: initialScope)
     }
     func openCommandPalette(scope: PaletteScope) {
+        insertPathPresenter.dismiss(restoreFocus: false)
         commandPalettePresenter.present(for: self, manager: manager, initialScope: scope)
+    }
+    func toggleInsertPath() {
+        if insertPathPresenter.isVisible {
+            insertPathPresenter.dismiss(restoreFocus: true)
+            return
+        }
+        commandPalettePresenter.dismiss(restoreFocus: false)
+        guard
+            let pane = group.selectedTab?.loadedWorkspace?.focusedController,
+            let anchor = pane.insertPathAnchorContext() else {
+            return
+        }
+        insertPathPresenter.present(for: self, pane: pane, anchor: anchor)
     }
     func focusSidebarFilter() {
         if sidebarPreferences.style != .above {

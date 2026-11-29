@@ -19,6 +19,7 @@ struct GeneralSettingsView: View {
     @AppStorage(TerminalSessionController.useMetalRendererKey) private var useMetalRenderer = TerminalSessionController.useMetalRendererDefault
     @AppStorage(TerminalSessionController.copyOnSelectKey) private var copyOnSelect = TerminalSessionController.copyOnSelectDefault
     @AppStorage(TabStripPreferences.trackRunningProgramsKey) private var trackRunningPrograms = TabStripPreferences.trackRunningProgramsDefault
+    @AppStorage(InsertPathHistory.showsRecentPathsKey) private var showInsertPathRecentPaths = InsertPathHistory.showsRecentPathsDefault
     @State private var errorMessage: String?
 
     @MainActor
@@ -130,6 +131,12 @@ struct GeneralSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .settingsAnchor(.generalSecureKeyboardEntry)
+                Toggle(SettingID.generalInsertPathRecentPaths.title, isOn: $showInsertPathRecentPaths)
+                    .settingsAnchor(.generalInsertPathRecentPaths)
+                Text("Lists recently chosen paths first in Insert Path.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .settingsAnchor(.generalInsertPathRecentPaths)
             }
             Section("Selection") {
                 Toggle(SettingID.generalCopyOnSelection.title, isOn: $copyOnSelect)

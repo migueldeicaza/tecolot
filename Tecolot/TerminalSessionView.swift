@@ -1244,6 +1244,152 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
         terminal?.send(txt: text)
     }
 
+    /// True when the pane is a live local terminal where Insert Path (⌃⌘I) can browse local files.
+    @MainActor
+    var canInsertPath: Bool {
+        guard remoteDestination == nil, !isTerminated else {
+            return false
+        }
+        if let persistentView {
+            return persistentView.remoteInputEnabled && persistentView.session.state.exitStatus == nil
+        }
+        return true
+    }
+
+    /// Captures the working directory, partial path token before the cursor, and cursor screen rect
+    /// for anchoring the Insert Path browser popover.
+    @MainActor
+    func insertPathAnchorContext() -> InsertPathAnchorContext? {
+        guard canInsertPath else {
+            return nil
+        }
+        let workingDir = InsertPathEngine.normalizeDirectory(liveLocalWorkingDirectory() ?? currentWorkingDirectory)
+        let token: InsertPathCursorToken
+        let cursorRect: NSRect
+
+        if let persistentView {
+            let line = persistentView.lineBeforeCursor()
+            token = InsertPathEngine.extractCursorToken(from: line.text)
+            cursorRect = persistentView.cursorScreenRect(tokenColumns: line.anchorColumnOffset(for: token))
+        } else if let terminal {
+            let historySnapshot = terminal.terminalContentSnapshot(region: .history(maximumScrollbackRows: 4), buffer: .active)
+            let line = historySnapshot.map(Self.lineBeforeCursor(from:)) ?? .empty
+            token = InsertPathEngine.extractCursorToken(from: line.text)
+            cursorRect = Self.cursorScreenRect(for: terminal, tokenColumns: line.anchorColumnOffset(for: token))
+        } else {
+            token = .empty
+            cursorRect = .zero
+        }
+
+        return InsertPathAnchorContext(
+            workingDirectory: workingDir,
+            cursorToken: token,
+            cursorScreenRect: cursorRect
+        )
+    }
+
+    /// Queries the live working directory of the foreground or shell process on this Mac so shells
+    /// without OSC 7 prompt integration still reflect `cd` immediately.
+    @MainActor
+    private func liveLocalWorkingDirectory() -> String? {
+        guard remoteDestination == nil else {
+            return nil
+        }
+        let inspector = SystemTerminalProcessInspector()
+        if let persistentView {
+            if let fgPID = persistentView.session.state.info?.foreground?.pid,
+               let dir = inspector.workingDirectory(for: pid_t(fgPID)) {
+                return dir
+            }
+            if persistentShellPID > 0, let dir = inspector.workingDirectory(for: persistentShellPID) {
+                return dir
+            }
+            return nil
+        }
+        if let process = terminal?.process, process.running {
+            if let group = inspector.foregroundProcessGroup(for: process.childfd),
+               let dir = inspector.workingDirectory(for: group) {
+                return dir
+            }
+            if process.shellPid > 0, let dir = inspector.workingDirectory(for: process.shellPid) {
+                return dir
+            }
+        }
+        return nil
+    }
+
+    /// Computes the screen-space cursor cell rect directly from SwiftTerm's viewport snapshot and
+    /// cell grid metrics so positioning stays accurate even when Metal hides `caretView`.
+    @MainActor
+    private static func cursorScreenRect(for terminal: LocalProcessTerminalView, tokenColumns: Int) -> NSRect {
+        guard let window = terminal.window else {
+            return .zero
+        }
+        if let viewport = terminal.terminalContentSnapshot(region: .viewport, buffer: .active),
+           viewport.dimensions.cols > 0,
+           viewport.dimensions.rows > 0 {
+            let screenRow = viewport.cursorRow - viewport.capturedRange.lowerBound
+            if screenRow >= 0, screenRow < viewport.dimensions.rows {
+                let optimal = terminal.getOptimalFrameSize()
+                let legacyScrollerWidth = terminal.subviews
+                    .compactMap { $0 as? NSScroller }
+                    .first { $0.scrollerStyle == .legacy && !$0.isHidden }?
+                    .frame.width ?? 0
+                let cellHeight = optimal.height > 0
+                    ? optimal.height / CGFloat(viewport.dimensions.rows)
+                    : terminal.bounds.height / CGFloat(viewport.dimensions.rows)
+                let cellWidth = optimal.width > legacyScrollerWidth
+                    ? (optimal.width - legacyScrollerWidth) / CGFloat(viewport.dimensions.cols)
+                    : terminal.bounds.width / CGFloat(viewport.dimensions.cols)
+                if cellWidth > 0, cellHeight > 0 {
+                    let anchorColumn = max(0, viewport.cursorColumn - max(0, tokenColumns))
+                    let localRect = NSRect(
+                        x: CGFloat(anchorColumn) * cellWidth,
+                        y: terminal.bounds.height - CGFloat(screenRow + 1) * cellHeight,
+                        width: cellWidth,
+                        height: cellHeight
+                    )
+                    return window.convertToScreen(terminal.convert(localRect, to: nil))
+                }
+            }
+        }
+        return terminal.firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: nil)
+    }
+
+    /// Extracts the logical line text up to (and excluding) the cursor cell, joining any preceding
+    /// soft-wrapped rows, preserving spaces immediately before the cursor, and recording per-cell
+    /// display widths for accurate popover anchoring across CJK/emoji/combining marks.
+    nonisolated static func lineBeforeCursor(from snapshot: TerminalContentSnapshot) -> InsertPathLineBeforeCursor {
+        guard let cursorRowIndex = snapshot.rows.firstIndex(where: { $0.absoluteRow == snapshot.cursorRow }) else {
+            return .empty
+        }
+        var startIndex = cursorRowIndex
+        while startIndex > 0, snapshot.rows[startIndex].isWrapped {
+            startIndex -= 1
+        }
+        var text = ""
+        var cellMetrics: [InsertPathLineBeforeCursor.CellMetric] = []
+        for idx in startIndex...cursorRowIndex {
+            let cells = snapshot.rows[idx].cells
+            let isCursorRow = idx == cursorRowIndex
+            let limit = isCursorRow ? min(max(0, snapshot.cursorColumn), cells.count) : cells.count
+            for col in 0..<limit {
+                let cell = cells[col]
+                if cell.width == 0 {
+                    continue
+                }
+                let piece = cell.isBlank ? " " : cell.text
+                text.append(piece)
+                cellMetrics.append(.init(
+                    scalarCount: piece.unicodeScalars.count,
+                    columnWidth: max(1, cell.width),
+                    isOnCursorRow: isCursorRow
+                ))
+            }
+        }
+        return InsertPathLineBeforeCursor(text: text, cells: cellMetrics)
+    }
+
     var allowMouseReporting: Bool {
         get { terminal?.allowMouseReporting ?? persistentView?.allowMouseReporting ?? false }
         set {

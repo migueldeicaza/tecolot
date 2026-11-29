@@ -962,6 +962,87 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         0
     }
 
+    /// Screen-space rect for the live cursor cell (shifted left by `tokenColumns` to align with
+    /// the start of the active path token). Works with both CoreText and Metal renderers.
+    func cursorScreenRect(tokenColumns: Int = 0) -> NSRect {
+        guard let window else {
+            return .zero
+        }
+        let state = session.state
+        if let cursor = state.cursor {
+            let screenRow = Int(Int64(cursor.line) - state.displayTop)
+            if screenRow >= 0, screenRow < state.rows {
+                let anchorColumn = max(0, cursor.column - max(0, tokenColumns))
+                let local = rect(column: anchorColumn, row: screenRow, width: 1)
+                if !local.isEmpty {
+                    return window.convertToScreen(convert(local, to: nil))
+                }
+            }
+        }
+        return firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: nil)
+    }
+
+    /// Extracts the logical line text immediately before the cursor cell, joining preceding soft-wrapped rows,
+    /// skipping semantic prompt cells when OSC 133 marks are present, preserving trailing spaces up to the
+    /// cursor column, and recording per-cell column widths for popover anchoring.
+    func lineBeforeCursor() -> InsertPathLineBeforeCursor {
+        session.withState { state, cache in
+            guard let cursor = state.cursor else {
+                return .empty
+            }
+            let cursorLine = Int64(cursor.line)
+            guard cache[cursorLine] != nil else {
+                return .empty
+            }
+            var firstLine = cursorLine
+            var remainingWraps = 4
+            while remainingWraps > 0,
+                  let row = cache[firstLine],
+                  row.header.isWrapped,
+                  cache[firstLine - 1] != nil {
+                firstLine -= 1
+                remainingWraps -= 1
+            }
+            var text = ""
+            var cellMetrics: [InsertPathLineBeforeCursor.CellMetric] = []
+            for line in firstLine...cursorLine {
+                guard let row = cache[line] else {
+                    continue
+                }
+                let isCursorRow = line == cursorLine
+                let limit = isCursorRow ? min(max(0, cursor.column), row.cells.count) : row.cells.count
+                for col in 0..<limit {
+                    let cell = row.cells[col]
+                    // SwiftTerm SemanticContent codes 1...4 mark shell prompt cells; clear accumulated
+                    // prompt text so prompt characters (like apostrophes) never leak into token extraction.
+                    if (1...4).contains(cell.style.semantic) {
+                        text.removeAll(keepingCapacity: true)
+                        cellMetrics.removeAll(keepingCapacity: true)
+                        continue
+                    }
+                    switch cell.content {
+                    case .null:
+                        text.append(" ")
+                        cellMetrics.append(.init(scalarCount: 1, columnWidth: 1, isOnCursorRow: isCursorRow))
+                    case .ascii(let byte):
+                        text.append(Character(UnicodeScalar(byte)))
+                        cellMetrics.append(.init(scalarCount: 1, columnWidth: 1, isOnCursorRow: isCursorRow))
+                    case .grapheme(let grapheme, let width):
+                        text.append(grapheme)
+                        cellMetrics.append(.init(
+                            scalarCount: grapheme.unicodeScalars.count,
+                            columnWidth: max(1, Int(width)),
+                            isOnCursorRow: isCursorRow
+                        ))
+                    case .spacer:
+                        break
+                    }
+                }
+            }
+            return InsertPathLineBeforeCursor(text: text, cells: cellMetrics)
+        }
+    }
+
     // MARK: Mouse
 
     private func mouseCell(_ event: NSEvent) -> (column: Int, row: Int, pixelX: Int, pixelY: Int) {

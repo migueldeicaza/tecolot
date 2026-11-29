@@ -404,6 +404,14 @@ final class CommandPalettePanel: NSPanel, CommandPalettePresenting, NSWindowDele
         if AppShortcutStore.shared.matches(event, action: .goToDirectory) {
             return handleGoToDirectoryShortcut()
         }
+        if AppShortcutStore.shared.matches(event, action: .insertPath) {
+            guard owner?.group.selectedTab?.loadedWorkspace?.focusedController?.canInsertPath == true else {
+                return true
+            }
+            dismiss(restoreFocus: false)
+            owner?.toggleInsertPath()
+            return true
+        }
         if AppShortcutStore.shared.matches(event, action: .activity) {
             model?.cancelAndDismiss()
             return true
@@ -496,6 +504,14 @@ final class CommandPalettePanel: NSPanel, CommandPalettePresenting, NSWindowDele
         }
         if AppShortcutStore.shared.matches(event, action: .goToDirectory) {
             return handleGoToDirectoryShortcut()
+        }
+        if AppShortcutStore.shared.matches(event, action: .insertPath) {
+            guard owner?.group.selectedTab?.loadedWorkspace?.focusedController?.canInsertPath == true else {
+                return true
+            }
+            dismiss(restoreFocus: false)
+            owner?.toggleInsertPath()
+            return true
         }
         if AppShortcutStore.shared.matches(event, action: .activity) {
             model?.cancelAndDismiss()
