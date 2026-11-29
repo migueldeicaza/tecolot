@@ -64,6 +64,27 @@ struct SystemTerminalProcessInspector: TerminalProcessInspecting {
         }
     }
 
+    /// Reads the live current working directory of a local process via `PROC_PIDVNODEPATHINFO`.
+    nonisolated func workingDirectory(for processID: pid_t) -> String? {
+        guard processID > 0 else {
+            return nil
+        }
+        var pathInfo = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        let result = withUnsafeMutablePointer(to: &pathInfo) { ptr in
+            proc_pidinfo(processID, PROC_PIDVNODEPATHINFO, 0, ptr, size)
+        }
+        guard result == size else {
+            return nil
+        }
+        return withUnsafePointer(to: pathInfo.pvi_cdir.vip_path) { ptr in
+            ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { cString in
+                let path = String(cString: cString)
+                return path.isEmpty ? nil : path
+            }
+        }
+    }
+
     nonisolated func foregroundProcesses(in processGroup: pid_t) -> [TerminalForegroundProcess] {
         guard processGroup > 0 else {
             return []

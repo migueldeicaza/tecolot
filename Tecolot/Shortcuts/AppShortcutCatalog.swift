@@ -117,6 +117,7 @@ nonisolated enum AppShortcutID: String, CaseIterable, Hashable, Codable, Identif
     case findNext
     case findPrevious
     case pasteEscaped
+    case insertPath
 
     var id: Self {
         self
@@ -627,6 +628,13 @@ nonisolated enum AppShortcutCatalog {
             title: "Paste Escaped",
             default: KeyCombo("v", modifiers: [.command, .control]),
             keywords: ["shell", "quote"]
+        ),
+        AppShortcutDescriptor(
+            .insertPath,
+            category: .findAndEdit,
+            title: "Insert Path…",
+            default: KeyCombo("i", modifiers: [.command, .control]),
+            keywords: ["file", "folder", "directory", "cursor", "browse", "path", "complete"]
         )
     ]
 
