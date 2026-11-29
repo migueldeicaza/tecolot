@@ -63,6 +63,14 @@ let package = Package(
             .product(name: "SwiftTerm", package: "SwiftTerm"),
         ]),
 
+        // Development tool: fixed-work throughput of each pane path.
+        // Run with `.build/release/tecolot-throughput <workload-directory>`.
+        .executableTarget(name: "tecolot-throughput", dependencies: [
+            "TecolotSessionHost", "TecolotSessionClient", "TecolotSessionDirectory",
+            "TecolotTransport", "TecolotWire",
+            .product(name: "SwiftTerm", package: "SwiftTerm"),
+        ]),
+
         // The client: connection, state, row cache, viewport and prefetch.
         // No SwiftTerm and no AppKit; the app turns cached rows into lines.
         .target(name: "TecolotSessionClient", dependencies: ["TecolotWire", "TecolotTransport", "TecolotSessionDirectory"]),
