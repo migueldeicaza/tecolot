@@ -2965,6 +2965,10 @@ extension TerminalSessionController {
             view.font = persistentFontSize.map {
                 Self.font(font, size: $0)
             } ?? font
+            let fallbacks = ProfileApplier.fallbackFonts(for: profile)
+            if view.fallbackFonts != fallbacks {
+                view.fallbackFonts = fallbacks
+            }
             view.fontSmoothing = profile.fontSmoothing
             view.useBrightColors = profile.useBrightColorsForBold
             view.optionAsMetaKey = profile.optionAsMetaKey

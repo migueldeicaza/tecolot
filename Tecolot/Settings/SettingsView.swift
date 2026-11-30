@@ -16,6 +16,11 @@ struct SettingsView: View {
     private let secureKeyboardEntry: SecureKeyboardEntry
 
     @State private var destination: SettingsDestination? = .general
+    @State private var detailPath: [SettingsSubpage] = []
+    @State private var history = SettingsNavigationHistory(initial: SettingsLocation(destination: .general))
+    /// True until the Settings window has opened its first destination of the
+    /// session, so pending opens reinitialize history instead of stacking on General.
+    @State private var isFreshSession = true
     static let selectedProfileIDKey = "settingsSelectedProfileID"
     static let selectedProfileIDDefault = ""
 
@@ -63,8 +68,11 @@ struct SettingsView: View {
                     query: query.trimmingCharacters(in: .whitespaces),
                     scope: searchScope,
                     results: scoped(results),
-                    open: reveal
+                    open: { reveal($0) }
                 )
+                .toolbar {
+                    historyToolbar
+                }
             } else {
                 detail
             }
@@ -78,26 +86,48 @@ struct SettingsView: View {
             focusSearch: {
                 searchIsFocused = true
             },
+            goBack: goBack,
+            goForward: goForward,
             shouldIgnoreKeys: {
                 AppShortcutStore.shared.isRecording
             }
         ))
-        .background(SettingsWindowCloseObserver(windowWillClose: resetSearch))
+        .background(SettingsWindowCloseObserver(windowWillClose: handleWindowWillClose))
         .background(SettingsSpotlightHost(request: revealRequest))
-        .onAppear(perform: repairActiveProfileSelection)
+        .onAppear {
+            repairActiveProfileSelection()
+            if navigator.pendingDestination == nil && navigator.pendingSetting == nil {
+                isFreshSession = false
+            }
+        }
         .onChange(of: navigator.pendingDestination, initial: true) {
             if let pending = navigator.pendingDestination {
                 // A search would hide the page that the caller asked for.
+                let resettingHistory = isFreshSession
+                isFreshSession = false
                 resetSearch()
-                destination = pending
+                let repaired = SettingsDestination.repairedDestination(
+                    pending,
+                    profilesAreEmpty: profiles.profiles.isEmpty
+                )
+                let target = SettingsLocation(destination: repaired)
+                if resettingHistory {
+                    history = SettingsNavigationHistory.seeded(for: target)
+                } else {
+                    history.visit(target)
+                }
+                destination = repaired
+                detailPath = []
                 navigator.pendingDestination = nil
             }
         }
         .onChange(of: navigator.pendingSetting, initial: true) {
             if let pending = navigator.pendingSetting {
+                let resettingHistory = isFreshSession
+                isFreshSession = false
                 navigator.pendingSetting = nil
                 resetSearch()
-                reveal(pending)
+                reveal(pending, resettingHistory: resettingHistory)
             }
         }
         .onChange(of: query) {
@@ -107,10 +137,21 @@ struct SettingsView: View {
             }
         }
         .onChange(of: destination) {
+            if let topParent = detailPath.first?.parent, topParent != destination {
+                detailPath = []
+            }
             // The spotlight is for a row of the page that search opened.
             if let revealRequest, revealRequest.id.entry.destination != destination {
                 self.revealRequest = nil
             }
+        }
+        .onChange(of: detailPath) {
+            if let revealRequest, revealRequest.id.entry.navigationPath != detailPath {
+                self.revealRequest = nil
+            }
+        }
+        .onChange(of: currentLocation) { _, newLocation in
+            history.visit(newLocation)
         }
         .onChange(of: profiles.profiles.map(\.id)) {
             repairActiveProfileSelection()
@@ -210,7 +251,15 @@ struct SettingsView: View {
         }
     }
 
-    /// A closed Settings window opens again without the last search.
+    /// A closed Settings window opens again at the root of its page without
+    /// the last search or history.
+    private func handleWindowWillClose() {
+        resetSearch()
+        detailPath = []
+        history = SettingsNavigationHistory(initial: SettingsLocation(destination: currentDestination))
+        isFreshSession = true
+    }
+
     private func resetSearch() {
         query = ""
         searchScope = nil
@@ -218,32 +267,95 @@ struct SettingsView: View {
         revealRequest = nil
     }
 
-    /// Opens the page of a setting and puts the spotlight on its row.
-    private func reveal(_ id: SettingID) {
+    private var canGoBackAction: Bool {
+        (isSearching && showsSearchResults) || history.canGoBack || !detailPath.isEmpty
+    }
+
+    private var canGoForwardAction: Bool {
+        !(isSearching && showsSearchResults) && history.canGoForward
+    }
+
+    private func goBack() {
+        if isSearching && showsSearchResults {
+            resetSearch()
+            return
+        }
+        if let target = history.goBack() {
+            navigateToHistoryLocation(target)
+        } else if !detailPath.isEmpty {
+            detailPath.removeLast()
+        }
+    }
+
+    private func goForward() {
+        guard canGoForwardAction, let target = history.goForward() else {
+            return
+        }
+        navigateToHistoryLocation(target)
+    }
+
+    private func navigateToHistoryLocation(_ location: SettingsLocation) {
+        revealRequest = nil
+        let targetDestination = SettingsDestination.repairedDestination(
+            location.destination,
+            profilesAreEmpty: profiles.profiles.isEmpty
+        )
+        let targetPath = targetDestination == location.destination ? location.path : []
+        let animate = targetDestination == currentDestination && !showsSearchResults
+        var transaction = Transaction()
+        transaction.disablesAnimations = !animate
+        withTransaction(transaction) {
+            destination = targetDestination
+            detailPath = targetPath
+            showsSearchResults = false
+        }
+    }
+
+    /// Opens the page (and any nested subpage) of a setting and puts the
+    /// spotlight on its row.
+    private func reveal(_ id: SettingID, resettingHistory: Bool = false) {
         let entry = id.entry
-        destination = SettingsDestination.repairedDestination(
+        let targetDestination = SettingsDestination.repairedDestination(
             entry.destination,
             profilesAreEmpty: profiles.profiles.isEmpty
         )
-        showsSearchResults = false
+        let canOpenEntry = targetDestination == entry.destination
+        let targetPath = canOpenEntry ? entry.navigationPath : []
+        let targetLocation = SettingsLocation(destination: targetDestination, path: targetPath)
+        if resettingHistory {
+            history = SettingsNavigationHistory.seeded(for: targetLocation)
+        } else {
+            history.visitWithAncestors(targetLocation)
+        }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            destination = targetDestination
+            detailPath = targetPath
+            showsSearchResults = false
+        }
         revealSerial += 1
-        revealRequest = destination == entry.destination && entry.kind != .page
+        revealRequest = canOpenEntry && !id.revealTargets.isEmpty
             ? SettingsRevealRequest(id: id, serial: revealSerial)
             : nil
     }
 
     // MARK: - Pages
 
+    private func sidebarRow(for page: SettingsDestination, title: String) -> some View {
+        SettingsSidebarRow(
+            title: title,
+            systemImage: page.systemImage,
+            style: page.iconStyle
+        )
+        .tag(page)
+    }
+
     private var pageSidebar: some View {
         List(selection: $destination) {
             Section("App") {
-                ForEach(SettingsDestination.appPages) { destination in
-                    SettingsSidebarRow(
-                        title: sidebarTitle(for: destination),
-                        systemImage: destination.systemImage,
-                        style: destination.iconStyle
-                    )
-                    .tag(destination)
+                ForEach(SettingsDestination.appPages) { page in
+                    sidebarRow(for: page, title: sidebarTitle(for: page))
                 }
             }
             Section("Profile") {
@@ -259,30 +371,15 @@ struct SettingsView: View {
                     }
                 )
                 .selectionDisabled()
-                ForEach(SettingsDestination.visibleProfileEditingPages(profilesAreEmpty: profiles.profiles.isEmpty)) { destination in
-                    SettingsSidebarRow(
-                        title: destination.title,
-                        systemImage: destination.systemImage,
-                        style: destination.iconStyle
-                    )
-                    .tag(destination)
+                ForEach(SettingsDestination.visibleProfileEditingPages(profilesAreEmpty: profiles.profiles.isEmpty)) { page in
+                    sidebarRow(for: page, title: page.title)
                 }
                 Divider()
-                SettingsSidebarRow(
-                    title: SettingsDestination.manageProfiles.title,
-                    systemImage: SettingsDestination.manageProfiles.systemImage,
-                    style: SettingsDestination.manageProfiles.iconStyle
-                )
-                .tag(SettingsDestination.manageProfiles)
+                sidebarRow(for: .manageProfiles, title: SettingsDestination.manageProfiles.title)
             }
             Section {
-                ForEach(SettingsDestination.bottomPages) { destination in
-                    SettingsSidebarRow(
-                        title: sidebarTitle(for: destination),
-                        systemImage: destination.systemImage,
-                        style: destination.iconStyle
-                    )
-                    .tag(destination)
+                ForEach(SettingsDestination.bottomPages) { page in
+                    sidebarRow(for: page, title: sidebarTitle(for: page))
                 }
             }
         }
@@ -300,14 +397,46 @@ struct SettingsView: View {
         destination ?? .general
     }
 
+    private var currentLocation: SettingsLocation {
+        let validPath = detailPath.first?.parent == currentDestination ? detailPath : []
+        return SettingsLocation(destination: currentDestination, path: validPath)
+    }
+
     private var activeProfile: TerminalProfile? {
         activeProfileID.flatMap {
             profiles.profile(withID: $0)
         }
     }
 
-    @ViewBuilder
+    @ToolbarContentBuilder
+    private var historyToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .navigation) {
+            Button("Back", systemImage: "chevron.backward", action: goBack)
+                .disabled(!canGoBackAction)
+                .help("Back")
+            Button("Forward", systemImage: "chevron.forward", action: goForward)
+                .disabled(!canGoForwardAction)
+                .help("Forward")
+        }
+    }
+
     private var detail: some View {
+        NavigationStack(path: $detailPath) {
+            rootDetail
+                .toolbar {
+                    historyToolbar
+                }
+                .navigationDestination(for: SettingsSubpage.self) { subpage in
+                    subpageDetail(for: subpage)
+                        .toolbar {
+                            historyToolbar
+                        }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var rootDetail: some View {
         switch currentDestination {
         case .general:
             GeneralSettingsView(secureKeyboardEntry: secureKeyboardEntry)
@@ -335,6 +464,26 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
+    private func subpageDetail(for subpage: SettingsSubpage) -> some View {
+        Group {
+            switch subpage {
+            case .advancedFontSettings:
+                if let profile = activeProfile {
+                    AdvancedFontSettingsView(profile: profile, update: { mutate in
+                        _ = updateProfile(profile.id, mutate)
+                    })
+                    .navigationTitle(subpage.title)
+                    .navigationSubtitle("\(profile.name) profile")
+                } else {
+                    noProfilePlaceholder
+                }
+            }
+        }
+        // The window toolbar always provides unified Back/Forward history controls.
+        .navigationBarBackButtonHidden(true)
+    }
+
+    @ViewBuilder
     private func profileSettingsDetail(for destination: SettingsDestination) -> some View {
         if
             let section = ProfileSettingsSection(destination: destination),
@@ -344,13 +493,17 @@ struct SettingsView: View {
             })
                 .navigationSubtitle("\(profile.name) profile")
         } else {
-            ContentUnavailableView {
-                Label("No Profile to Edit", systemImage: "person.crop.circle.badge.plus")
-            } description: {
-                Text("Create a profile before you change these settings.")
-            } actions: {
-                Button("New Profile", action: createProfile)
-            }
+            noProfilePlaceholder
+        }
+    }
+
+    private var noProfilePlaceholder: some View {
+        ContentUnavailableView {
+            Label("No Profile to Edit", systemImage: "person.crop.circle.badge.plus")
+        } description: {
+            Text("Create a profile before you change these settings.")
+        } actions: {
+            Button("New Profile", action: createProfile)
         }
     }
 
@@ -386,10 +539,20 @@ struct SettingsView: View {
             profileIDs: profiles.profiles.map(\.id),
             defaultID: profiles.defaultProfileID
         )
-        destination = SettingsDestination.repairedDestination(
+        let repaired = SettingsDestination.repairedDestination(
             currentDestination,
             profilesAreEmpty: profiles.profiles.isEmpty
         )
+        destination = repaired
+        if let topParent = detailPath.first?.parent, topParent != repaired {
+            detailPath = []
+        }
+        if profiles.profiles.isEmpty {
+            history.prune(
+                where: { !$0.destination.isProfileDriven },
+                fallback: SettingsLocation(destination: repaired)
+            )
+        }
     }
 
     private func createProfile() {
@@ -458,10 +621,13 @@ struct SettingsView: View {
 }
 
 /// Handles the keys of the Settings window that must not depend on which
-/// view has focus: Escape closes the window and Command-F starts a search.
+/// view has focus: Escape closes the window, Command-F starts a search, and
+/// Command-[ / Command-] move through page history.
 struct SettingsKeyHandler: NSViewRepresentable {
     /// Moves the keyboard focus to the search field.
     var focusSearch: () -> Void = {}
+    var goBack: () -> Void = {}
+    var goForward: () -> Void = {}
     /// Returns true while a shortcut recorder owns keyDown events.
     var shouldIgnoreKeys: () -> Bool = { false }
 
@@ -478,6 +644,8 @@ struct SettingsKeyHandler: NSViewRepresentable {
     func updateNSView(_ nsView: WindowReaderView, context: Context) {
         context.coordinator.window = nsView.window
         context.coordinator.focusSearch = focusSearch
+        context.coordinator.goBack = goBack
+        context.coordinator.goForward = goForward
         context.coordinator.shouldIgnoreKeys = shouldIgnoreKeys
     }
 
@@ -511,6 +679,8 @@ struct SettingsKeyHandler: NSViewRepresentable {
             window.performClose(nil)
         }
         var focusSearch: () -> Void = {}
+        var goBack: () -> Void = {}
+        var goForward: () -> Void = {}
         var shouldIgnoreKeys: () -> Bool = { false }
         private var monitor: Any?
 
@@ -533,9 +703,24 @@ struct SettingsKeyHandler: NSViewRepresentable {
                 let modifiers = event.modifierFlags
                     .intersection(.deviceIndependentFlagsMask)
                     .subtracting(.capsLock)
-                if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f" {
-                    focusSearch()
-                    return nil
+                if modifiers == .command {
+                    let character = event.charactersIgnoringModifiers?.lowercased()
+                    if character == "f" {
+                        focusSearch()
+                        return nil
+                    }
+                    // Match both the character (Dvorak/Colemak) and the physical
+                    // bracket key codes (German/Spanish/French layouts where
+                    // typing '[' or ']' otherwise requires Option), without
+                    // hijacking Dvorak's '/' and '=' on those physical keys.
+                    if character == "[" || (event.keyCode == 33 && character != "/") {
+                        goBack()
+                        return nil
+                    }
+                    if character == "]" || (event.keyCode == 30 && character != "=") {
+                        goForward()
+                        return nil
+                    }
                 }
                 guard event.keyCode == 53 else {
                     return event
@@ -572,6 +757,122 @@ struct SettingsKeyHandler: NSViewRepresentable {
                 NSEvent.removeMonitor(monitor)
             }
         }
+    }
+}
+
+struct SettingsLocation: Equatable, Hashable {
+    var destination: SettingsDestination
+    var path: [SettingsSubpage] = []
+}
+
+/// Linear back/forward navigation history for the Settings window.
+struct SettingsNavigationHistory: Equatable {
+    private(set) var entries: [SettingsLocation]
+    private(set) var index: Int
+
+    init(initial: SettingsLocation) {
+        entries = [initial]
+        index = 0
+    }
+
+    /// Creates history seeded at `location`, including any ancestor pages so
+    /// opening directly into a nested subpage can step back to its parent page.
+    static func seeded(for location: SettingsLocation) -> SettingsNavigationHistory {
+        var history = SettingsNavigationHistory(initial: SettingsLocation(destination: location.destination))
+        history.visitWithAncestors(location)
+        return history
+    }
+
+    var current: SettingsLocation {
+        entries[index]
+    }
+
+    var canGoBack: Bool {
+        index > 0
+    }
+
+    var canGoForward: Bool {
+        index + 1 < entries.count
+    }
+
+    /// Appends `location` and clears any forward history. Ignores redundant
+    /// visits to the current location.
+    mutating func visit(_ location: SettingsLocation) {
+        guard location != current else {
+            return
+        }
+        if index + 1 < entries.count {
+            entries.removeSubrange((index + 1)...)
+        }
+        entries.append(location)
+        index = entries.count - 1
+    }
+
+    /// Records any ancestor pages of a nested `location` before `location`
+    /// itself so Back can always reach the parent page.
+    mutating func visitWithAncestors(_ location: SettingsLocation) {
+        if !location.path.isEmpty {
+            visit(SettingsLocation(destination: location.destination))
+            for depth in 1..<location.path.count {
+                visit(SettingsLocation(
+                    destination: location.destination,
+                    path: Array(location.path.prefix(depth))
+                ))
+            }
+        }
+        visit(location)
+    }
+
+    @discardableResult
+    mutating func goBack() -> SettingsLocation? {
+        guard canGoBack else {
+            return nil
+        }
+        index -= 1
+        return current
+    }
+
+    @discardableResult
+    mutating func goForward() -> SettingsLocation? {
+        guard canGoForward else {
+            return nil
+        }
+        index += 1
+        return current
+    }
+
+    /// Removes entries that fail `shouldKeep` (deduplicating adjacent entries)
+    /// while preserving the relative order of back and forward entries around
+    /// the current position.
+    mutating func prune(where shouldKeep: (SettingsLocation) -> Bool, fallback: SettingsLocation) {
+        let currentKept = shouldKeep(current)
+        var before: [SettingsLocation] = []
+        var after: [SettingsLocation] = []
+
+        for (offset, entry) in entries.enumerated() where shouldKeep(entry) {
+            if offset < index {
+                if before.last != entry {
+                    before.append(entry)
+                }
+            } else if offset > index {
+                if after.last != entry {
+                    after.append(entry)
+                }
+            }
+        }
+
+        let center = currentKept ? current : fallback
+        var result = before
+        if result.last != center {
+            result.append(center)
+        }
+        let centerIndex = result.count - 1
+        for entry in after where result.last != entry {
+            result.append(entry)
+        }
+
+        entries = result
+        index = centerIndex
     }
 }
 

@@ -53,17 +53,9 @@ struct ProfileTextSettingsFields: View {
         .onChange(of: profile) {
             configureFontPanel()
         }
-        Toggle(SettingID.appearanceFontSmoothing.title, isOn: Binding(
-            get: {
-                profile.fontSmoothing
-            },
-            set: { newValue in
-                update {
-                    $0.fontSmoothing = newValue
-                }
-            }
-        ))
-        .settingsAnchor(.appearanceFontSmoothing)
+        NavigationLink(value: SettingsSubpage.advancedFontSettings) {
+            Text(SettingID.appearanceAdvancedFontSettings.title)
+        }
         Picker(SettingID.appearanceCursor.title, selection: Binding(
             get: {
                 profile.cursorStyle
@@ -79,17 +71,6 @@ struct ProfileTextSettingsFields: View {
             }
         }
         .settingsAnchor(.appearanceCursor)
-        Toggle(SettingID.appearanceBrightBold.title, isOn: Binding(
-            get: {
-                profile.useBrightColorsForBold
-            },
-            set: { newValue in
-                update {
-                    $0.useBrightColorsForBold = newValue
-                }
-            }
-        ))
-        .settingsAnchor(.appearanceBrightBold)
         LabeledContent(SettingID.appearanceBackgroundOpacity.title) {
             Slider(
                 value: $backgroundOpacityPreview,

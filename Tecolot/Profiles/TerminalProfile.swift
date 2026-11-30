@@ -236,6 +236,8 @@ public struct TerminalProfile: Identifiable, Codable, Equatable, Sendable {
     public var fontFamily: String?
     /// Font size in points
     public var fontSize: Double
+    /// Ordered fallback font names consulted when the primary font lacks a glyph
+    public var fallbackFonts: [String]
     /// macOS font smoothing (false approximates "thin strokes")
     public var fontSmoothing: Bool
     /// Render bold text using the bright variant of the ANSI color
@@ -306,6 +308,7 @@ public struct TerminalProfile: Identifiable, Codable, Equatable, Sendable {
         self.darkExtendedPalette = defaults.extendedPalette
         self.fontFamily = defaults.fontFamily
         self.fontSize = defaults.fontSize
+        self.fallbackFonts = defaults.fallbackFonts
         self.fontSmoothing = defaults.fontSmoothing
         self.useBrightColorsForBold = defaults.useBrightColorsForBold
         self.cursorStyle = defaults.cursorStyle
@@ -375,6 +378,22 @@ public struct TerminalProfile: Identifiable, Codable, Equatable, Sendable {
         extendedPalette(isDark: isDark).strategy
     }
 
+    /// Trims whitespace, drops blank entries, and removes duplicate fallback
+    /// font names while preserving the first occurrence's order.
+    public static func normalizedFallbackFonts(_ names: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        result.reserveCapacity(names.count)
+        for name in names {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else {
+                continue
+            }
+            result.append(trimmed)
+        }
+        return result
+    }
+
     /// Replaces each slot that uses `oldName` with the result of
     /// `replacement` for the mode of that slot. Returns true if a slot changed.
     @discardableResult
@@ -396,6 +415,7 @@ public struct TerminalProfile: Identifiable, Codable, Equatable, Sendable {
         extendedPalette: ExtendedPaletteMode,
         fontFamily: String?,
         fontSize: Double,
+        fallbackFonts: [String],
         fontSmoothing: Bool,
         useBrightColorsForBold: Bool,
         cursorStyle: CursorStyle,
@@ -430,6 +450,7 @@ public struct TerminalProfile: Identifiable, Codable, Equatable, Sendable {
             extendedPalette: .standard,
             fontFamily: nil,
             fontSize: 12,
+            fallbackFonts: [],
             fontSmoothing: false,
             useBrightColorsForBold: true,
             cursorStyle: .blinkBlock,
@@ -462,7 +483,7 @@ public struct TerminalProfile: Identifiable, Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, fontFamily
-        case lightThemeName = "themeName", darkThemeName, fontSize, fontSmoothing
+        case lightThemeName = "themeName", darkThemeName, fontSize, fallbackFonts, fontSmoothing
         case lightExtendedPalette, darkExtendedPalette
         case useBrightColorsForBold, cursorStyle, backgroundOpacity
         case useThemeColorsForWindowChrome
@@ -501,6 +522,9 @@ public struct TerminalProfile: Identifiable, Codable, Equatable, Sendable {
             } ?? defaults.extendedPalette
         self.fontFamily = try c.decodeIfPresent (String.self, forKey: .fontFamily) ?? defaults.fontFamily
         self.fontSize = try c.decodeIfPresent (Double.self, forKey: .fontSize) ?? defaults.fontSize
+        self.fallbackFonts = Self.normalizedFallbackFonts(
+            try c.decodeIfPresent ([String].self, forKey: .fallbackFonts) ?? defaults.fallbackFonts
+        )
         self.fontSmoothing = try c.decodeIfPresent (Bool.self, forKey: .fontSmoothing) ?? defaults.fontSmoothing
         self.useBrightColorsForBold = try c.decodeIfPresent (Bool.self, forKey: .useBrightColorsForBold) ?? defaults.useBrightColorsForBold
         // CursorStyle is deliberately not Codable in SwiftTerm; persist its tagName
@@ -570,6 +594,7 @@ public struct TerminalProfile: Identifiable, Codable, Equatable, Sendable {
         try c.encode(darkExtendedPalette, forKey: .darkExtendedPalette)
         try c.encodeIfPresent (fontFamily, forKey: .fontFamily)
         try c.encode (fontSize, forKey: .fontSize)
+        try c.encode (fallbackFonts, forKey: .fallbackFonts)
         try c.encode (fontSmoothing, forKey: .fontSmoothing)
         try c.encode (useBrightColorsForBold, forKey: .useBrightColorsForBold)
         try c.encode (cursorStyle.tagName, forKey: .cursorStyle)

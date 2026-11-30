@@ -127,6 +127,10 @@ public enum ProfileApplier {
             )
 
             view.font = font (for: profile)
+            let fallbacks = fallbackFonts (for: profile)
+            if view.fallbackFonts != fallbacks {
+                view.fallbackFonts = fallbacks
+            }
             #if os(macOS)
                 view.fontSmoothing = profile.fontSmoothing
             #endif
@@ -176,6 +180,45 @@ public enum ProfileApplier {
             #else
                 return UIFont.monospacedSystemFont (ofSize: size, weight: .regular)
             #endif
+        }
+
+        /// Resolves a stored fallback font name (family name or PostScript name)
+        /// to a native font at `size`, returning `nil` if the font is not installed.
+        public static func fallbackFont (named name: String, size: CGFloat) -> ProfileNativeFont? {
+            let trimmed = name.trimmingCharacters (in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                return nil
+            }
+            #if os(macOS)
+                let manager = NSFontManager.shared
+                if let familyFont = manager.font (withFamily: trimmed, traits: [], weight: 5, size: size) {
+                    return familyFont
+                }
+                if
+                    let members = manager.availableMembers (ofFontFamily: trimmed),
+                    let firstPostScriptName = members.first?.first as? String,
+                    let memberFont = NSFont (name: firstPostScriptName, size: size) {
+                    return memberFont
+                }
+                return NSFont (name: trimmed, size: size)
+            #else
+                if let direct = UIFont (name: trimmed, size: size) {
+                    return direct
+                }
+                if let first = UIFont.fontNames (forFamilyName: trimmed).first {
+                    return UIFont (name: first, size: size)
+                }
+                return nil
+            #endif
+        }
+
+        /// The ordered fallback fonts configured on `profile`, deduplicated and
+        /// skipping any names that are not installed on this device.
+        public static func fallbackFonts (for profile: TerminalProfile) -> [ProfileNativeFont] {
+            let size = CGFloat (profile.fontSize)
+            return TerminalProfile.normalizedFallbackFonts (profile.fallbackFonts).compactMap {
+                fallbackFont (named: $0, size: size)
+            }
         }
 
         #if os(macOS)

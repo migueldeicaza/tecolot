@@ -22,6 +22,23 @@ struct SettingsSearchTests {
         }
     }
 
+    @Test func everySubpageHasOneSubpageEntryAndSettings() {
+        for subpage in SettingsSubpage.allCases {
+            let entries = SettingsCatalog.entries.filter { $0.kind == .subpage && $0.subpage == subpage }
+            #expect(entries.count == 1, "\(subpage) needs one subpage entry")
+            let entry = entries[0]
+            #expect(entry.id == subpage.settingID)
+            #expect(entry.destination == subpage.parent)
+            #expect(entry.navigationPath == subpage.navigationPath)
+            let settings = SettingsCatalog.settingsBySubpage[subpage] ?? []
+            #expect(!settings.isEmpty, "\(subpage) has no settings")
+            #expect(entry.id.revealTargets == [settings[0]])
+        }
+        for entry in SettingsCatalog.entries where entry.subpage != nil {
+            #expect(entry.destination == entry.subpage?.parent, "\(entry.id) destination must match its subpage parent")
+        }
+    }
+
     @Test func sectionsBelongToThePageOfTheirSettings() {
         for entry in SettingsCatalog.entries {
             guard let section = entry.section?.entry else {
@@ -53,6 +70,19 @@ struct SettingsSearchTests {
         #expect(SettingID.tabsStyle.entry.breadcrumb == "Tabs \u{203A} Layout")
         #expect(SettingID.generalUseMetal.entry.breadcrumb == "General")
         #expect(SettingID.pageAppearance.entry.breadcrumb == "Profile")
+        #expect(SettingID.appearanceAdvancedFontSettings.entry.breadcrumb == "Profile \u{203A} Appearance")
+        #expect(
+            SettingID.appearanceFontSmoothing.entry.breadcrumb
+                == "Profile \u{203A} Appearance \u{203A} Advanced Font Settings"
+        )
+        #expect(
+            SettingID.appearanceBrightBold.entry.breadcrumb
+                == "Profile \u{203A} Appearance \u{203A} Advanced Font Settings"
+        )
+        #expect(
+            SettingID.appearanceFallbackFonts.entry.breadcrumb
+                == "Profile \u{203A} Appearance \u{203A} Advanced Font Settings"
+        )
         #expect(SettingID.windowCustomTitle.entry.breadcrumb == "Profile \u{203A} Window \u{203A} Title")
     }
 
@@ -148,11 +178,25 @@ struct SettingsSearchTests {
         #expect(SettingsSearchResultsView.countLabel(16) == "16 results")
     }
 
+    @Test func nestedSettingsAreFoundAndGroupedUnderParentPage() {
+        #expect(ids("advanced font").first == .appearanceAdvancedFontSettings)
+        #expect(ids("font smoothing").first == .appearanceFontSmoothing)
+        #expect(ids("bright colors").first == .appearanceBrightBold)
+        #expect(ids("fallback").first == .appearanceFallbackFonts)
+        #expect(ids("cjk").contains(.appearanceFallbackFonts))
+        let fallbackResults = SettingsSearchEngine.search("fallback")
+        #expect(SettingsSearchEngine.pages(in: fallbackResults) == [.appearance])
+        let noProfiles = SettingsSearchContext(profilesAreEmpty: true)
+        #expect(ids("fallback", context: noProfiles).isEmpty)
+        #expect(ids("advanced font", context: noProfiles).isEmpty)
+    }
+
     @Test func catalogLookupsMatchTheEntryList() {
         #expect(SettingsCatalog.entries.map(\.id) == SettingID.allCases)
         #expect(SettingsCatalog.entriesByID.count == SettingID.allCases.count)
         #expect(SettingID.tabsSectionLook.revealTargets == [.tabsIconColor, .tabsGeneratedTitles, .tabsAnimationStyle])
         #expect(SettingID.pageTabs.revealTargets == [])
+        #expect(SettingID.appearanceAdvancedFontSettings.revealTargets == [.appearanceFontSmoothing])
         #expect(SettingID.tabsStyle.revealTargets == [.tabsStyle])
     }
 
@@ -187,15 +231,27 @@ struct SettingsSearchTests {
         defaults.removePersistentDomain(forName: name)
     }
 
-    /// The rows that a page always shows.
-    private func fixedSettings(on destination: SettingsDestination) -> Set<SettingID> {
+    /// The rows that a page (or nested subpage) always shows.
+    private func fixedSettings(
+        on destination: SettingsDestination,
+        subpage: SettingsSubpage? = nil
+    ) -> Set<SettingID> {
         Set(SettingsCatalog.entries.filter {
-            $0.destination == destination && $0.kind == .setting && $0.revealedBy == nil && !$0.requiresUpdater
+            $0.destination == destination
+                && $0.subpage == subpage
+                && $0.kind == .setting
+                && $0.revealedBy == nil
+                && !$0.requiresUpdater
         }.map(\.id))
     }
 
-    private func missingAnchors(on destination: SettingsDestination, in window: NSWindow) -> Set<SettingID> {
-        fixedSettings(on: destination).subtracting(SettingsAnchorRegistry.shared.ids(in: window))
+    private func missingAnchors(
+        on destination: SettingsDestination,
+        subpage: SettingsSubpage? = nil,
+        in window: NSWindow
+    ) -> Set<SettingID> {
+        fixedSettings(on: destination, subpage: subpage)
+            .subtracting(SettingsAnchorRegistry.shared.ids(in: window))
     }
 
     @Test func appPagesMarkEveryFixedRow() {
@@ -225,6 +281,39 @@ struct SettingsSearchTests {
         withDefaults { defaults in
             let window = host(ProfileSettingsPagePreview(section: section), defaults: defaults)
             #expect(missingAnchors(on: destination, in: window) == [])
+        }
+    }
+
+    @Test(arguments: SettingsSubpage.allCases)
+    func subpagesMarkEveryFixedRow(subpage: SettingsSubpage) {
+        withDefaults { defaults in
+            let view: AnyView
+            switch subpage {
+            case .advancedFontSettings:
+                view = AnyView(AdvancedFontSettingsView(profile: SettingsPreviewData.profile, update: { _ in }))
+            }
+            let window = host(view, defaults: defaults)
+            #expect(missingAnchors(on: subpage.parent, subpage: subpage, in: window) == [])
+        }
+    }
+
+    @Test func revealOnSubpageHighlightsFirstSettingAndNestedRows() {
+        withDefaults { defaults in
+            var profile = SettingsPreviewData.profile
+            profile.fallbackFonts = ["Menlo"]
+            let window = host(AdvancedFontSettingsView(profile: profile, update: { _ in }), defaults: defaults)
+            let controller = SettingsSpotlightController()
+
+            #expect(controller.reveal(.appearanceAdvancedFontSettings, in: window, allowsFallback: false))
+            #expect(controller.revealedIDs == [.appearanceFontSmoothing])
+            #expect(!controller.revealedSection)
+
+            #expect(controller.reveal(.appearanceBrightBold, in: window, allowsFallback: false))
+            #expect(controller.revealedIDs == [.appearanceBrightBold])
+
+            #expect(controller.reveal(.appearanceFallbackFonts, in: window, allowsFallback: false))
+            #expect(controller.revealedIDs == [.appearanceFallbackFonts])
+            controller.invalidate()
         }
     }
 

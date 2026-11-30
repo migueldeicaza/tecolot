@@ -6,8 +6,6 @@ extension ProfileSettingsPage {
         Form {
             Section {
                 ProfileTextSettings(profile: profile, update: updateIgnoringResult)
-                    .padding(.horizontal)
-                    .frame(maxHeight: 190)
             }
             ThemeModeSection(isDark: false, profile: profile, themes: themes, update: update)
             ThemeModeSection(isDark: true, profile: profile, themes: themes, update: update)

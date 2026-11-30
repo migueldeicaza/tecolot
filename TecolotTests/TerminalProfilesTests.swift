@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import Testing
 import SwiftTerm
 import TecolotSessionDirectory
@@ -1287,5 +1289,115 @@ struct ExtendedPaletteProfileTests {
         profile.setExtendedPalette(.standard, isDark: false)
         ProfileApplier.apply(profile: profile, themeStore: themes, isDark: false, to: view)
         #expect(view.ansi256PaletteStrategy == .xterm)
+    }
+}
+
+@Suite("Fallback fonts profile setting")
+@MainActor
+struct FallbackFontsProfileTests {
+    @Test func missingSettingDefaultsToEmpty() throws {
+        let profile = try JSONDecoder().decode(TerminalProfile.self, from: Data(#"{"name":"Old profile"}"#.utf8))
+        #expect(profile.fallbackFonts.isEmpty)
+    }
+
+    @Test func orderedFallbackFontsSurviveEncoding() throws {
+        var profile = TerminalProfile(name: "Test")
+        profile.fallbackFonts = ["Al Bayan", "Hiragino Sans", "Menlo"]
+        let data = try JSONEncoder().encode(profile)
+        let decoded = try JSONDecoder().decode(TerminalProfile.self, from: data)
+        #expect(decoded == profile)
+        #expect(decoded.fallbackFonts == ["Al Bayan", "Hiragino Sans", "Menlo"])
+    }
+
+    @Test func decodeAndResolverDeduplicateAndTrimFallbackFonts() throws {
+        #expect(
+            TerminalProfile.normalizedFallbackFonts([" Menlo ", "", "Courier", "Menlo", "\t"])
+                == ["Menlo", "Courier"]
+        )
+        let json = #"{"name":"Edited","fallbackFonts":[" Helvetica ","","Courier","Helvetica","  "]}"#
+        let decoded = try JSONDecoder().decode(TerminalProfile.self, from: Data(json.utf8))
+        #expect(decoded.fallbackFonts == ["Helvetica", "Courier"])
+
+        // Even an in-memory profile with duplicates resolves each font once.
+        var mutated = TerminalProfile(name: "InMemory")
+        mutated.fallbackFonts = ["Helvetica", "Helvetica", "Courier"]
+        let resolved = ProfileApplier.fallbackFonts(for: mutated)
+        #expect(resolved.map(\.familyName) == ["Helvetica", "Courier"])
+    }
+
+    @Test func resolverHandlesFamilyAndPostScriptNamesAndSkipsUnknown() throws {
+        var profile = TerminalProfile(name: "Test")
+        profile.fontSize = 14
+        profile.fallbackFonts = ["Helvetica", "NotARealFontFamilyXYZ", "Courier-Bold"]
+        let resolved = ProfileApplier.fallbackFonts(for: profile)
+        #expect(resolved.count == 2)
+        #expect(resolved[0].familyName == "Helvetica")
+        #expect(resolved[0].pointSize == 14)
+        #expect(resolved[1].fontName == "Courier-Bold")
+        #expect(resolved[1].pointSize == 14)
+    }
+
+    @Test func fallbackFontsApplyToOpenTerminalInOrder() throws {
+        let view = TerminalView(frame: .zero)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let themes = ThemeStore(directory: directory)
+        var profile = TerminalProfile(name: "Test")
+        profile.fallbackFonts = ["Helvetica", "Courier"]
+        ProfileApplier.apply(profile: profile, themeStore: themes, isDark: true, to: view)
+        #expect(view.fallbackFonts.map(\.familyName) == ["Helvetica", "Courier"])
+
+        profile.fallbackFonts = ["Courier", "Helvetica"]
+        ProfileApplier.apply(profile: profile, themeStore: themes, isDark: true, to: view)
+        #expect(view.fallbackFonts.map(\.familyName) == ["Courier", "Helvetica"])
+
+        profile.fallbackFonts = []
+        ProfileApplier.apply(profile: profile, themeStore: themes, isDark: true, to: view)
+        #expect(view.fallbackFonts.isEmpty)
+    }
+
+    @Test func listOperationsAddDeduplicateRemoveAndReorder() {
+        var list: [String] = []
+        list = FallbackFontListOperations.adding("Al Bayan", to: list)
+        list = FallbackFontListOperations.adding("  ", to: list)
+        list = FallbackFontListOperations.adding("Al Bayan", to: list)
+        list = FallbackFontListOperations.adding("Hiragino Sans", to: list)
+        list = FallbackFontListOperations.adding("Menlo", to: list)
+        #expect(list == ["Al Bayan", "Hiragino Sans", "Menlo"])
+
+        list = FallbackFontListOperations.moving(fromOffsets: IndexSet(integer: 2), toOffset: 0, in: list)
+        #expect(list == ["Menlo", "Al Bayan", "Hiragino Sans"])
+
+        list = FallbackFontListOperations.moving("Menlo", by: 1, in: list)
+        #expect(list == ["Al Bayan", "Menlo", "Hiragino Sans"])
+        list = FallbackFontListOperations.moving("Al Bayan", by: -1, in: list)
+        #expect(list == ["Al Bayan", "Menlo", "Hiragino Sans"])
+
+        list = FallbackFontListOperations.removing("Menlo", from: list)
+        #expect(list == ["Al Bayan", "Hiragino Sans"])
+    }
+
+    @Test func fallbackFontsViewRegistersNativeDragReordering() {
+        var profile = TerminalProfile(name: "Test")
+        profile.fallbackFonts = ["Helvetica", "Courier"]
+        let hosting = NSHostingView(rootView: AdvancedFontSettingsView(profile: profile, update: { _ in }))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 500),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+
+        func allSubviews(of view: NSView) -> [NSView] {
+            [view] + view.subviews.flatMap(allSubviews)
+        }
+        let views = allSubviews(of: hosting)
+        let dragReceivers = views.filter { !$0.registeredDraggedTypes.isEmpty }
+        let summary = dragReceivers.map { "\(type(of: $0)): \($0.registeredDraggedTypes.map(\.rawValue))" }
+        #expect(!dragReceivers.isEmpty, "Expected native SwiftUI .onMove drag types, found none; views: \(views.map { String(describing: type(of: $0)) })")
+        _ = summary
     }
 }

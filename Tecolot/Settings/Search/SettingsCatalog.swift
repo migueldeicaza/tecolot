@@ -89,9 +89,11 @@ enum SettingID: String, CaseIterable, Hashable {
     // Profile: Appearance
     case pageAppearance
     case appearanceFont
+    case appearanceAdvancedFontSettings
     case appearanceFontSmoothing
-    case appearanceCursor
     case appearanceBrightBold
+    case appearanceFallbackFonts
+    case appearanceCursor
     case appearanceBackgroundOpacity
     case appearanceLightTheme
     case appearanceDarkTheme
@@ -145,10 +147,46 @@ enum SettingID: String, CaseIterable, Hashable {
     case pageCrashReports
 }
 
-/// What Settings search knows about one page, section or setting.
+/// A nested settings page pushed inside a top-level destination's detail stack.
+enum SettingsSubpage: String, CaseIterable, Hashable, Identifiable {
+    case advancedFontSettings
+
+    var id: Self { self }
+
+    /// The sidebar page that owns this nested page.
+    var parent: SettingsDestination {
+        switch self {
+        case .advancedFontSettings:
+            return .appearance
+        }
+    }
+
+    /// The full push path from `parent` to this nested page.
+    var navigationPath: [SettingsSubpage] {
+        switch self {
+        case .advancedFontSettings:
+            return [.advancedFontSettings]
+        }
+    }
+
+    /// The catalog entry for this nested page itself.
+    var settingID: SettingID {
+        switch self {
+        case .advancedFontSettings:
+            return .appearanceAdvancedFontSettings
+        }
+    }
+
+    var title: String {
+        settingID.title
+    }
+}
+
+/// What Settings search knows about one page, nested page, section or setting.
 struct SettingsSearchEntry: Identifiable {
     enum Kind {
         case page
+        case subpage
         case section
         case setting
     }
@@ -156,6 +194,8 @@ struct SettingsSearchEntry: Identifiable {
     let id: SettingID
     let kind: Kind
     let destination: SettingsDestination
+    /// The nested page that holds this entry, or that this `.subpage` entry opens.
+    var subpage: SettingsSubpage?
     /// The titled section that holds a setting.
     var section: SettingID?
     /// The text shown on the row, the section header or the sidebar.
@@ -172,6 +212,11 @@ struct SettingsSearchEntry: Identifiable {
     /// True for rows that exist only when the app can update itself.
     var requiresUpdater = false
 
+    /// The nested navigation stack path to open this entry from `destination`.
+    var navigationPath: [SettingsSubpage] {
+        subpage?.navigationPath ?? []
+    }
+
     /// The path shown above the title in the results list.
     var breadcrumb: String {
         var parts: [String] = []
@@ -180,6 +225,12 @@ struct SettingsSearchEntry: Identifiable {
         }
         if kind != .page {
             parts.append(destination.title)
+        }
+        if let subpage {
+            let ancestors = kind == .subpage
+                ? Array(subpage.navigationPath.dropLast())
+                : subpage.navigationPath
+            parts.append(contentsOf: ancestors.map(\.title))
         }
         if let section {
             parts.append(section.entry.title)
@@ -195,18 +246,25 @@ extension SettingID {
         entry.title
     }
 
-    /// The search metadata of this page, section or setting.
+    /// The search metadata of this page, nested page, section or setting.
     var entry: SettingsSearchEntry {
         // The catalog has an entry for every case.
         SettingsCatalog.entriesByID[self]!
     }
 
     /// The rows to show when search opens this entry. A section shows all
-    /// its settings, and a page shows none.
+    /// its settings, a nested page shows its first setting, and a page shows none.
     var revealTargets: [SettingID] {
         switch entry.kind {
         case .page:
             return []
+        case .subpage:
+            guard
+                let subpage = entry.subpage,
+                let first = SettingsCatalog.settingsBySubpage[subpage]?.first else {
+                return []
+            }
+            return [first]
         case .section:
             return SettingsCatalog.settingsBySection[self] ?? []
         case .setting:
@@ -226,6 +284,11 @@ enum SettingsCatalog {
         grouping: entries.filter { $0.section != nil },
         by: { $0.section! }
     ).mapValues { $0.map(\.id) }
+    /// The settings of each nested page, in row order.
+    static let settingsBySubpage: [SettingsSubpage: [SettingID]] = Dictionary(
+        grouping: entries.filter { $0.kind == .setting && $0.subpage != nil },
+        by: { $0.subpage! }
+    ).mapValues { $0.map(\.id) }
 }
 
 private func pageEntry(
@@ -239,9 +302,23 @@ private func pageEntry(
     )
 }
 
+private func subpageEntry(
+    _ id: SettingID,
+    _ subpage: SettingsSubpage,
+    _ title: String,
+    _ summary: String,
+    keywords: [String] = []
+) -> SettingsSearchEntry {
+    SettingsSearchEntry(
+        id: id, kind: .subpage, destination: subpage.parent, subpage: subpage, title: title, summary: summary,
+        keywords: keywords
+    )
+}
+
 private func sectionEntry(
     _ id: SettingID,
     _ destination: SettingsDestination,
+    on subpage: SettingsSubpage? = nil,
     _ title: String,
     _ summary: String,
     keywords: [String] = [],
@@ -250,14 +327,15 @@ private func sectionEntry(
     requiresUpdater: Bool = false
 ) -> SettingsSearchEntry {
     SettingsSearchEntry(
-        id: id, kind: .section, destination: destination, title: title, summary: summary, keywords: keywords,
-        note: note, revealedBy: revealedBy, requiresUpdater: requiresUpdater
+        id: id, kind: .section, destination: destination, subpage: subpage, title: title, summary: summary,
+        keywords: keywords, note: note, revealedBy: revealedBy, requiresUpdater: requiresUpdater
     )
 }
 
 private func settingEntry(
     _ id: SettingID,
     _ destination: SettingsDestination,
+    on subpage: SettingsSubpage? = nil,
     in section: SettingID? = nil,
     _ title: String,
     _ summary: String,
@@ -267,8 +345,8 @@ private func settingEntry(
     requiresUpdater: Bool = false
 ) -> SettingsSearchEntry {
     SettingsSearchEntry(
-        id: id, kind: .setting, destination: destination, section: section, title: title, summary: summary,
-        keywords: keywords, note: note, revealedBy: revealedBy, requiresUpdater: requiresUpdater
+        id: id, kind: .setting, destination: destination, subpage: subpage, section: section, title: title,
+        summary: summary, keywords: keywords, note: note, revealedBy: revealedBy, requiresUpdater: requiresUpdater
     )
 }
 
@@ -591,18 +669,27 @@ extension SettingID {
             return settingEntry(self, .appearance, "Font",
                            "Choose the terminal typeface and its size.",
                            keywords: ["typeface", "font size", "font family", "monospaced", "text size", "typography"])
+        case .appearanceAdvancedFontSettings:
+            return subpageEntry(self, .advancedFontSettings, "Advanced Font Settings",
+                           "Adjust font smoothing, bold text colors and fallback fonts.",
+                           keywords: ["typography", "text", "glyphs", "fallback", "smoothing", "bold"])
         case .appearanceFontSmoothing:
-            return settingEntry(self, .appearance, "Font smoothing",
+            return settingEntry(self, .appearance, on: .advancedFontSettings, "Font smoothing",
                            "Thicken terminal glyph strokes with macOS font smoothing.",
                            keywords: ["font smoothing", "thin strokes", "thick", "bold", "heavy", "antialiasing", "retina"])
+        case .appearanceBrightBold:
+            return settingEntry(self, .appearance, on: .advancedFontSettings, "Use bright colors for bold text",
+                           "Draw bold text with the bright form of its color.",
+                           keywords: ["bold is bright", "intense colors", "ansi colors"])
+        case .appearanceFallbackFonts:
+            return settingEntry(self, .appearance, on: .advancedFontSettings, "Fallback fonts",
+                           "Choose extra fonts used in order for characters the terminal font does not have.",
+                           keywords: ["font fallback", "cascade", "missing glyphs", "unicode", "cjk", "emoji", "symbols",
+                                      "arabic", "nerd font"])
         case .appearanceCursor:
             return settingEntry(self, .appearance, "Cursor",
                            "Choose a block, bar or underline cursor, steady or blinking.",
                            keywords: ["caret", "cursor shape", "cursor style", "blink", "block", "bar", "underline"])
-        case .appearanceBrightBold:
-            return settingEntry(self, .appearance, "Use bright colors for bold text",
-                           "Draw bold text with the bright form of its color.",
-                           keywords: ["bold is bright", "intense colors", "ansi colors"])
         case .appearanceBackgroundOpacity:
             return settingEntry(self, .appearance, "Background opacity",
                            "Make the terminal background more or less transparent.",
