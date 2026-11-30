@@ -954,6 +954,27 @@ struct RemoteSessionTests {
         #expect(session.image(kittyImage.imageID)?.rgba.count == 16)
         session.close()
     }
+
+    @Test func mouseShiftCaptureReflectsPointerModeBit6() async throws {
+        let host = makeHost()
+        let session = try connect(host)
+        defer { session.close() }
+        try await eventually("attached") {
+            session.state.connected
+        }
+        #expect(!session.state.mouseReporting)
+        #expect(!session.state.mouseShiftCapture)
+
+        host.inject("\u{1b}[?1000h\u{1b}[>1s")
+        try await eventually("mouse reporting and shift capture enabled") {
+            session.state.mouseReporting && session.state.mouseShiftCapture
+        }
+
+        host.inject("\u{1b}[>0s")
+        try await eventually("shift capture disabled") {
+            session.state.mouseReporting && !session.state.mouseShiftCapture
+        }
+    }
 }
 
 struct ProgramStatusClientTests {

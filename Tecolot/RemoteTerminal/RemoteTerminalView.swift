@@ -35,10 +35,37 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     var backspaceSendsControlH = false
     /// The Terminal menu's Allow Mouse Reporting. Off, the mouse selects
     /// text also when the program asked for mouse reports.
-    var allowMouseReporting = true
+    var allowMouseReporting = true {
+        didSet {
+            guard allowMouseReporting != oldValue else {
+                return
+            }
+            updatePointerTracking()
+            refreshPointer()
+        }
+    }
     /// The profile's OSC 8 setting: Command-click opens a hyperlink.
-    var allowsOsc8Links = true
-    var remoteDestination: String?
+    var allowsOsc8Links = true {
+        didSet {
+            guard allowsOsc8Links != oldValue else {
+                return
+            }
+            if !allowsOsc8Links {
+                clearHoverLink()
+            }
+            updatePointerTracking()
+            refreshPointer()
+        }
+    }
+    var remoteDestination: String? {
+        didSet {
+            guard remoteDestination != oldValue else {
+                return
+            }
+            clearHoverLink()
+            refreshPointer()
+        }
+    }
     var remoteInputEnabled = true {
         didSet {
             guard remoteInputEnabled != oldValue else {
@@ -49,8 +76,11 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
                 markedText = nil
                 keyboardRouter.markedTextChanged(composing: false)
                 keyboardRouter.focusLost()
-                pressedButton = nil
+                pressedButtons.removeAll()
+                lastPressedMouseCells.removeAll()
             }
+            updatePointerTracking()
+            refreshPointer()
         }
     }
     private let inputShade = RemoteInputShade(frame: .zero)
@@ -61,9 +91,12 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     private var wheelRemainder: CGFloat = 0
     private let scroller = NSScroller(frame: .zero)
     private var scrollerFadeGeneration = 0
+    private var scrollerFadePending = false
     private var scrollerUpdatePending = false
     private var selectionAnchor: Position?
     private var selectionHead: Position?
+    /// True while the current left-mouse gesture selects text locally.
+    private var tracksSelectionDrag = false
     /// The pasteboard for Copy and for copy on selection. Tests set a private one.
     var selectionPasteboard: NSPasteboard = .general
     /// Reads the "Copy on selection" setting at the end of each selection
@@ -81,9 +114,11 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     /// Increments with each selection change. An automatic copy that
     /// completes after a newer change is discarded.
     private var selectionRevision = 0
-    private var pressedButton: TerminalMouseButton?
-    /// The hyperlink under a Command-click, opened when the button goes up.
-    private var pressedLink: (link: String, line: Int64, column: Int)?
+    private var pressedButtons: Set<TerminalMouseButton> = []
+    /// The hyperlink target under a Command-click, opened when the button goes up.
+    private var pressedLink: String?
+    /// Overrides `TerminalLinkRequest.openDefault()` in tests.
+    var openLinkHandler: ((TerminalLinkRequest) -> Void)?
 
     init(session: RemoteSession, font: NSFont) {
         self.session = session
@@ -101,6 +136,7 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         scroller.action = #selector(scrollerMoved(_:))
         scroller.alphaValue = 0
         scroller.isEnabled = false
+        scroller.isHidden = true
         addSubview(inputShade)
         inputShade.wantsLayer = true
         inputShade.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.28).cgColor
@@ -113,6 +149,17 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    isolated deinit {
+        stopPointerObservers()
+        if let pointerTrackingArea {
+            removeTrackingArea(pointerTrackingArea)
+            self.pointerTrackingArea = nil
+        }
+        stopWindowMouseMovedFallback()
+        Self.pointerFlagsViews.remove(self)
+        Self.updatePointerFlagsMonitor()
     }
 
     override var acceptsFirstResponder: Bool {
@@ -163,6 +210,23 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         source.displayScale = CGFloat(displayScale) / 100
         registerForDraggedTypes([.fileURL])
         sessionController?.connectIfWindowVisible()
+        updatePointerFlagsFollowing()
+        if let window {
+            if #available(macOS 26, *) {
+                window.acceptsMouseMovedEvents = true
+            }
+            startPointerObservers()
+            updateCommandActive(heldModifierFlags().contains(.command))
+            updatePointerTracking()
+            refreshPointer()
+        } else {
+            stopPointerObservers()
+            stopWindowMouseMovedFallback()
+            lastReportedMotion = nil
+            commandActive = false
+            clearHoverLink()
+            updatePointerTracking()
+        }
     }
 
     override func viewDidChangeBackingProperties() {
@@ -212,6 +276,23 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
                     self?.updateDefaultColors()
                 }
             }
+            let needsPointerRefresh = !change.isDisjoint(with: [.modes, .viewport, .buffer])
+            if needsPointerRefresh || change.contains(.rows) {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    if change.contains(.modes) {
+                        self.lastReportedMotion = nil
+                    }
+                    if needsPointerRefresh {
+                        self.updatePointerTracking()
+                        self.refreshPointer()
+                    } else if self.linkHighlightRanges != nil || (self.allowsOsc8Links && self.commandActive) {
+                        self.refreshPointer()
+                    }
+                }
+            }
         }
     }
 
@@ -223,9 +304,14 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         session.close()
         session = newSession
         source.session = newSession
+        clearSelection()
+        lastReportedMotion = nil
+        clearHoverLink()
         observe(newSession)
         hideBanner()
         updateDefaultColors()
+        updatePointerTracking()
+        refreshPointer()
         requestRedraw()
     }
 
@@ -371,6 +457,8 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     private func showFindBar() {
         let bar = findBar ?? makeFindBar()
         bar.isHidden = false
+        invalidatePointerCursorRectsIfNeeded()
+        refreshPointer()
         searchOrigin = nil
         bar.focusSearchField()
         // Like local panes: start with the selection, else the find pasteboard.
@@ -417,6 +505,8 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         searchOrigin = nil
         searchGeneration += 1
         window?.makeFirstResponder(self)
+        invalidatePointerCursorRectsIfNeeded()
+        refreshPointer()
     }
 
     /// Searches the bar's query again from where the find started.
@@ -613,11 +703,15 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
             secondaryActionTitle: secondaryActionTitle,
             secondaryAction: secondaryAction
         )
+        invalidatePointerCursorRectsIfNeeded()
+        refreshPointer()
     }
 
     func hideBanner() {
         banner?.removeFromSuperview()
         banner = nil
+        invalidatePointerCursorRectsIfNeeded()
+        refreshPointer()
     }
 
     // MARK: File drops
@@ -659,6 +753,26 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         layoutScroller()
+        invalidatePointerCursorRectsIfNeeded()
+    }
+
+    override func layout() {
+        super.layout()
+        invalidatePointerCursorRectsIfNeeded()
+    }
+
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        if window != nil {
+            invalidatePointerCursorRectsIfNeeded()
+        }
+    }
+
+    override func willRemoveSubview(_ subview: NSView) {
+        super.willRemoveSubview(subview)
+        if let window, !isTerminalContentView(subview), subview !== inputShade {
+            window.invalidateCursorRects(for: self)
+        }
     }
 
     private func layoutScroller() {
@@ -688,16 +802,26 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         let scrollable = state.buffer == .normal && total > rows
         scroller.isEnabled = scrollable
         guard scrollable else {
+            scrollerFadeGeneration += 1
+            scrollerFadePending = false
             scroller.alphaValue = 0
+            scroller.isHidden = true
+            invalidatePointerCursorRectsIfNeeded()
             return
         }
         scroller.knobProportion = CGFloat(rows) / CGFloat(total)
         scroller.doubleValue = Double(state.displayTop - state.firstLine) / Double(total - rows)
         if state.follow {
-            fadeScroller()
+            if !scroller.isHidden {
+                fadeScroller(restart: false)
+            }
         } else {
+            scrollerFadeGeneration += 1
+            scrollerFadePending = false
+            scroller.isHidden = false
             scroller.alphaValue = 1
         }
+        invalidatePointerCursorRectsIfNeeded()
     }
 
     /// Shows the scroll bar for a moment while the view follows the live screen.
@@ -705,21 +829,36 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         guard scroller.isEnabled else {
             return
         }
+        scroller.isHidden = false
         scroller.alphaValue = 1
-        fadeScroller()
+        invalidatePointerCursorRectsIfNeeded()
+        fadeScroller(restart: true)
     }
 
-    private func fadeScroller() {
+    private func fadeScroller(restart: Bool) {
+        if !restart && scrollerFadePending {
+            return
+        }
+        scrollerFadePending = true
         scrollerFadeGeneration += 1
         let generation = scrollerFadeGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             guard let self, generation == scrollerFadeGeneration, session.state.follow else {
                 return
             }
-            NSAnimationContext.runAnimationGroup { context in
+            NSAnimationContext.runAnimationGroup({ context in
                 context.duration = 0.3
                 self.scroller.animator().alphaValue = 0
-            }
+            }, completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, generation == self.scrollerFadeGeneration, self.session.state.follow else {
+                        return
+                    }
+                    self.scrollerFadePending = false
+                    self.scroller.isHidden = true
+                    self.invalidatePointerCursorRectsIfNeeded()
+                }
+            })
         }
     }
 
@@ -795,12 +934,14 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     }
 
     override func flagsChanged(with event: NSEvent) {
+        updateCommandActive(event.modifierFlags.contains(.command))
         if remoteInputEnabled {
             routesModifierKey = true
             keyboardRouter.flagsChanged(event)
             routesModifierKey = false
         }
         super.flagsChanged(with: event)
+        refreshPointer(modifiers: event.modifierFlags)
     }
 
     override func doCommand(by selector: Selector) {
@@ -1046,7 +1187,10 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     // MARK: Mouse
 
     private func mouseCell(_ event: NSEvent) -> (column: Int, row: Int, pixelX: Int, pixelY: Int) {
-        let point = convert(event.locationInWindow, from: nil)
+        mouseCell(at: convert(event.locationInWindow, from: nil))
+    }
+
+    private func mouseCell(at point: NSPoint) -> (column: Int, row: Int, pixelX: Int, pixelY: Int) {
         let cell = cell(at: point)
         let state = session.state
         let scale = window?.backingScaleFactor ?? 1
@@ -1056,20 +1200,44 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         return (column, row, Int(max(0, point.x) * scale), Int(max(0, bounds.height - point.y) * scale))
     }
 
-    /// Mouse events go to the program when it asked for them, the view
-    /// follows the live screen, and Shift is not held.
-    private func reportsMouse(_ event: NSEvent) -> Bool {
+    /// Mouse events go to the program when it requests them, the view
+    /// follows the live screen, and Shift does not bypass reporting.
+    private func reportsMouse(modifiers: NSEvent.ModifierFlags) -> Bool {
         let state = session.state
-        return remoteInputEnabled && allowMouseReporting && state.mouseReporting && state.follow
-            && !event.modifierFlags.contains(.shift)
+        guard remoteInputEnabled, allowMouseReporting, state.mouseReporting, state.follow else {
+            return false
+        }
+        if modifiers.contains(.shift) && !state.mouseShiftCapture {
+            return false
+        }
+        return true
+    }
+
+    private func reportsMouse(_ event: NSEvent) -> Bool {
+        reportsMouse(modifiers: event.modifierFlags)
     }
 
     private func sendMouse(_ action: TerminalMouseAction, _ button: TerminalMouseButton, _ event: NSEvent) {
         guard remoteInputEnabled else {
             return
         }
-        let cell = mouseCell(event)
-        let flags = event.modifierFlags
+        sendMouse(action, button, cell: mouseCell(event), flags: event.modifierFlags)
+    }
+
+    private func sendMouse(
+        _ action: TerminalMouseAction,
+        _ button: TerminalMouseButton,
+        cell: (column: Int, row: Int, pixelX: Int, pixelY: Int),
+        flags: NSEvent.ModifierFlags
+    ) {
+        guard remoteInputEnabled else {
+            return
+        }
+        if action == .press || (action == .move && button != .none) {
+            lastPressedMouseCells[button] = cell
+        } else if action == .release {
+            lastPressedMouseCells[button] = nil
+        }
         var modifiers: UInt8 = 0
         if flags.contains(.shift) {
             modifiers |= 1
@@ -1093,9 +1261,12 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        pressedButtons.remove(.left)
         pressedLink = nil
+        lastReportedMotion = nil
         gestureStartSelection = (selectionAnchor, selectionHead)
         selectionDragStarted = false
+        tracksSelectionDrag = false
         let cell = mouseCell(event)
         pressLocation = (convert(event.locationInWindow, from: nil), cell.column, cell.row)
         // Command-click opens a hyperlink, as in a local pane, also while
@@ -1103,15 +1274,16 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         if event.modifierFlags.contains(.command), event.clickCount == 1 {
             let line = session.state.displayTop + Int64(cell.row)
             if let link = hyperlink(line: line, column: cell.column) {
-                pressedLink = (link, line, cell.column)
+                pressedLink = link
                 return
             }
         }
         if reportsMouse(event) {
-            pressedButton = .left
+            pressedButtons.insert(.left)
             sendMouse(.press, .left, event)
             return
         }
+        tracksSelectionDrag = true
         let line = Int(session.state.displayTop) + cell.row
         switch event.clickCount {
         case 2:
@@ -1131,11 +1303,11 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         if pressedLink != nil {
             return
         }
-        if pressedButton == .left {
+        if pressedButtons.contains(.left) {
             sendMouse(.move, .left, event)
             return
         }
-        guard selectionAnchor != nil else {
+        guard tracksSelectionDrag, selectionAnchor != nil else {
             return
         }
         let point = convert(event.locationInWindow, from: nil)
@@ -1145,6 +1317,8 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
                 return
             }
             selectionDragStarted = true
+            clearHoverLink()
+            refreshPointer(modifiers: event.modifierFlags)
         }
         if point.y > bounds.height {
             session.scroll(by: -1)
@@ -1172,16 +1346,30 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     }
 
     override func mouseUp(with event: NSEvent) {
+        let wasDragging = selectionDragStarted
+        selectionDragStarted = false
+        tracksSelectionDrag = false
+        pressLocation = nil
+        lastReportedMotion = nil
+        defer {
+            if wasDragging {
+                refreshPointer(modifiers: event.modifierFlags)
+            }
+        }
         if let pressed = pressedLink {
             pressedLink = nil
-            let cell = mouseCell(event)
-            if session.state.displayTop + Int64(cell.row) == pressed.line, cell.column == pressed.column {
-                openHyperlink(pressed.link)
+            let point = convert(event.locationInWindow, from: nil)
+            let pointInSuperview = superview != nil ? convert(point, to: superview) : point
+            if bounds.contains(point),
+               let hit = hitTest(pointInSuperview),
+               isTerminalPointerView(hit),
+               let (releaseLine, releaseColumn) = hoverGridCell(at: point),
+               hyperlink(line: releaseLine, column: releaseColumn) == pressed {
+                openHyperlink(pressed)
             }
             return
         }
-        if pressedButton == .left {
-            pressedButton = nil
+        if pressedButtons.remove(.left) != nil {
             sendMouse(.release, .left, event)
             return
         }
@@ -1201,11 +1389,52 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     }
 
     override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        handleMouseMoved(at: point, modifiers: event.modifierFlags, verifiedTopmost: false)
+    }
+
+    private func handleMouseMoved(
+        at point: NSPoint,
+        modifiers: NSEvent.ModifierFlags,
+        verifiedTopmost: Bool
+    ) {
+        updateCommandActive(modifiers.contains(.command))
+        let pointInSuperview = superview != nil ? convert(point, to: superview) : point
+        guard let hit = hitTest(pointInSuperview), isTerminalPointerView(hit) else {
+            lastReportedMotion = nil
+            clearHoverLink()
+            return
+        }
+        if !verifiedTopmost, let window, pointerLocationInTopmostWindow(window) == nil {
+            lastReportedMotion = nil
+            clearHoverLink()
+            return
+        }
         let state = session.state
         // Any-event tracking (mode 1003) reports motion without a button.
-        if allowMouseReporting && state.pointerModes & 0x7 == 4 && state.follow {
-            sendMouse(.move, .none, event)
+        if remoteInputEnabled && allowMouseReporting && state.pointerModes & 0x7 == 4 && state.follow
+            && (!modifiers.contains(.shift) || state.mouseShiftCapture) {
+            let cell = mouseCell(at: point)
+            let isPixel = ((state.pointerModes >> 3) & 0x7) == 4
+            let sameAsLast: Bool = if let last = lastReportedMotion, last.isPixel == isPixel {
+                isPixel
+                    ? (last.pixelX == cell.pixelX && last.pixelY == cell.pixelY)
+                    : (last.column == cell.column && last.row == cell.row)
+            } else {
+                false
+            }
+            if !sameAsLast {
+                lastReportedMotion = (cell.column, cell.row, cell.pixelX, cell.pixelY, isPixel)
+                sendMouse(.move, .none, cell: cell, flags: modifiers)
+            }
         }
+        applyPointer(at: point, modifiers: modifiers)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        lastReportedMotion = nil
+        clearHoverLink()
+        super.mouseExited(with: event)
     }
 
     // The right and middle buttons go to the program when it reads the
@@ -1217,12 +1446,12 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
             super.rightMouseDown(with: event)
             return
         }
-        pressedButton = .right
+        pressedButtons.insert(.right)
         sendMouse(.press, .right, event)
     }
 
     override func rightMouseDragged(with event: NSEvent) {
-        guard pressedButton == .right else {
+        guard pressedButtons.contains(.right) else {
             super.rightMouseDragged(with: event)
             return
         }
@@ -1230,11 +1459,10 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     }
 
     override func rightMouseUp(with event: NSEvent) {
-        guard pressedButton == .right else {
+        guard pressedButtons.remove(.right) != nil else {
             super.rightMouseUp(with: event)
             return
         }
-        pressedButton = nil
         sendMouse(.release, .right, event)
     }
 
@@ -1246,12 +1474,12 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
             return
         }
         window?.makeFirstResponder(self)
-        pressedButton = .middle
+        pressedButtons.insert(.middle)
         sendMouse(.press, .middle, event)
     }
 
     override func otherMouseDragged(with event: NSEvent) {
-        guard event.buttonNumber == 2, pressedButton == .middle else {
+        guard event.buttonNumber == 2, pressedButtons.contains(.middle) else {
             super.otherMouseDragged(with: event)
             return
         }
@@ -1259,11 +1487,10 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     }
 
     override func otherMouseUp(with event: NSEvent) {
-        guard event.buttonNumber == 2, pressedButton == .middle else {
+        guard event.buttonNumber == 2, pressedButtons.remove(.middle) != nil else {
             super.otherMouseUp(with: event)
             return
         }
-        pressedButton = nil
         sendMouse(.release, .middle, event)
     }
 
@@ -1315,6 +1542,19 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
 
     // MARK: Hyperlinks
 
+    /// Returns the OSC 8 link ID at `column`, inheriting from the leading cell
+    /// when `column` holds the `.spacer` of a wide character.
+    private static func linkID(in cells: [WireCell], at column: Int) -> UInt32 {
+        guard column >= 0, column < cells.count else {
+            return 0
+        }
+        let cell = cells[column]
+        if case .spacer = cell.content, column > 0 {
+            return cells[column - 1].style.link
+        }
+        return cell.style.link
+    }
+
     /// The target of the OSC 8 hyperlink at a cell, when the profile allows
     /// these links.
     func hyperlink(line: Int64, column: Int) -> String? {
@@ -1322,13 +1562,731 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
             return nil
         }
         let payload: String? = session.withState { state, cache in
-            guard let cells = cache[line]?.cells, column >= 0, column < cells.count else {
+            guard let cells = cache[line]?.cells else {
                 return nil
             }
-            let id = cells[column].style.link
+            let id = Self.linkID(in: cells, at: column)
             return id == 0 ? nil : state.links[id]
         }
-        return payload.flatMap(Self.hyperlinkTarget(payload:))
+        guard let target = payload.flatMap(Self.hyperlinkTarget(payload:)),
+              !isBlockedRemoteFileLink(target) else {
+            return nil
+        }
+        return target
+    }
+
+    /// Returns the target and visible logical-column ranges of the OSC 8
+    /// hyperlink at a cell across adjacent soft-wrapped rows in the viewport.
+    func hyperlinkSpan(line: Int64, column: Int) -> (target: String, ranges: [TerminalExternalLinkRange])? {
+        guard allowsOsc8Links else {
+            return nil
+        }
+        let span: (target: String, ranges: [TerminalExternalLinkRange])? = session.withState { state, cache in
+            let visibleTop = state.displayTop
+            let visibleBottom = visibleTop + Int64(max(0, state.rows))
+            guard line >= visibleTop, line < visibleBottom,
+                  let row = cache[line], column >= 0, column < row.cells.count else {
+                return nil
+            }
+            let linkID = Self.linkID(in: row.cells, at: column)
+            guard linkID != 0,
+                  let payload = state.links[linkID],
+                  let target = Self.hyperlinkTarget(payload: payload) else {
+                return nil
+            }
+            var start = column
+            while start > 0 && Self.linkID(in: row.cells, at: start - 1) == linkID {
+                start -= 1
+            }
+            var end = column + 1
+            while end < row.cells.count && Self.linkID(in: row.cells, at: end) == linkID {
+                end += 1
+            }
+            var ranges: [TerminalExternalLinkRange] = []
+            var upLine = line
+            var upRow = row
+            var upStart = start
+            while upStart == 0, upRow.header.isWrapped, upLine > visibleTop {
+                let prevLine = upLine - 1
+                guard let prevRow = cache[prevLine],
+                      !prevRow.cells.isEmpty,
+                      Self.linkID(in: prevRow.cells, at: prevRow.cells.count - 1) == linkID else {
+                    break
+                }
+                var prevStart = prevRow.cells.count - 1
+                while prevStart > 0 && Self.linkID(in: prevRow.cells, at: prevStart - 1) == linkID {
+                    prevStart -= 1
+                }
+                ranges.append(TerminalExternalLinkRange(line: Int(prevLine), range: prevStart ..< prevRow.cells.count))
+                upLine = prevLine
+                upRow = prevRow
+                upStart = prevStart
+            }
+            ranges.reverse()
+            ranges.append(TerminalExternalLinkRange(line: Int(line), range: start ..< end))
+            var downLine = line
+            var downEnd = end
+            var downCount = row.cells.count
+            while downEnd == downCount, downLine + 1 < visibleBottom {
+                let nextLine = downLine + 1
+                guard let nextRow = cache[nextLine],
+                      nextRow.header.isWrapped,
+                      !nextRow.cells.isEmpty,
+                      Self.linkID(in: nextRow.cells, at: 0) == linkID else {
+                    break
+                }
+                var nextEnd = 1
+                while nextEnd < nextRow.cells.count && Self.linkID(in: nextRow.cells, at: nextEnd) == linkID {
+                    nextEnd += 1
+                }
+                ranges.append(TerminalExternalLinkRange(line: Int(nextLine), range: 0 ..< nextEnd))
+                downLine = nextLine
+                downEnd = nextEnd
+                downCount = nextRow.cells.count
+            }
+            return (target, ranges)
+        }
+        guard let span, !isBlockedRemoteFileLink(span.target) else {
+            return nil
+        }
+        return span
+    }
+
+    // MARK: Pointer
+
+    /// Caches the default policy result for the hovered link so pointer motion
+    /// over the same link does not repeat the check.
+    private var pointerLinkDecision: (link: String, allowed: Bool)?
+    /// The `file:` links with an active off-main check so repeated hover does
+    /// not queue duplicate blocks on a dead mount.
+    private var inFlightFileChecks: Set<String> = []
+    /// The `file:` link currently under the pointer, if any.
+    private var desiredFileLinkCheck: String?
+    /// True while any off-main `file:` link check runs.
+    var hasPendingFileLinkChecks: Bool {
+        !inFlightFileChecks.isEmpty
+    }
+    /// The last DECSET 1003 motion position sent to the session.
+    private var lastReportedMotion: (column: Int, row: Int, pixelX: Int, pixelY: Int, isPixel: Bool)?
+    /// The last press or drag cell sent per button, for resign-key release.
+    private var lastPressedMouseCells: [TerminalMouseButton: (column: Int, row: Int, pixelX: Int, pixelY: Int)] = [:]
+    private var cursorRectPointer: NSCursor?
+    private var cursorRectsSnapshot: [NSRect] = []
+    private var commandActive = false
+    private var pointerTrackingArea: NSTrackingArea?
+    private weak var mouseMovedFallbackWindow: NSWindow?
+    private var mouseMovedFallbackWindowIdentifier: ObjectIdentifier?
+    private var resignKeyObserver: NSObjectProtocol?
+    private var becomeKeyObserver: NSObjectProtocol?
+    private var resignActiveObserver: NSObjectProtocol?
+
+    /// Returns the modifier keys held now. Tests replace this closure so a
+    /// real modifier key cannot alter test results.
+    var heldModifierFlags: () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags }
+
+    /// Returns the pointer location in `window` when the app is active and
+    /// `window` is the topmost window under it, or `nil` otherwise. Tests
+    /// replace this closure because test windows stay off screen.
+    var pointerLocationInTopmostWindow: (NSWindow) -> NSPoint? = { window in
+        guard NSApp?.isActive == true else {
+            return nil
+        }
+        let location = NSEvent.mouseLocation
+        guard NSWindow.windowNumber(at: location, belowWindowWithWindowNumber: 0) == window.windowNumber else {
+            return nil
+        }
+        return window.convertPoint(fromScreen: location)
+    }
+
+    func pointerCursor(modifiers: NSEvent.ModifierFlags) -> NSCursor {
+        if !selectionDragStarted && reportsMouse(modifiers: modifiers) {
+            return .arrow
+        }
+        return .iBeam
+    }
+
+    func pointerCursor(at point: NSPoint, modifiers: NSEvent.ModifierFlags) -> NSCursor {
+        let base = pointerCursor(modifiers: modifiers)
+        guard !selectionDragStarted,
+              visibleRect.contains(point),
+              allowsOsc8Links,
+              modifiers.contains(.command),
+              let (line, column) = hoverGridCell(at: point),
+              let span = hyperlinkSpan(line: line, column: column) else {
+            clearHoverLink()
+            return base
+        }
+        linkHighlightRanges = span.ranges
+        return isLinkAllowedForPointer(span.target) ? .pointingHand : base
+    }
+
+    private func hoverGridCell(at point: NSPoint) -> (line: Int64, column: Int)? {
+        guard cellSize.width > 0, cellSize.height > 0,
+              point.x >= 0, point.x < bounds.width,
+              point.y >= 0, point.y <= bounds.height else {
+            return nil
+        }
+        let state = session.state
+        guard state.rows > 0, state.columns > 0 else {
+            return nil
+        }
+        let visual = cell(at: point)
+        guard visual.row >= 0, visual.row < state.rows,
+              visual.column >= 0, visual.column < state.columns else {
+            return nil
+        }
+        let column = logicalColumn(forVisualColumn: visual.column, row: visual.row)
+        return (state.displayTop + Int64(visual.row), column)
+    }
+
+    private static func isFileScheme(_ link: String) -> Bool {
+        link.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("file:")
+    }
+
+    /// Blocks `file:` links in SSH panes so a remote host cannot point to local files.
+    func isBlockedRemoteFileLink(_ link: String) -> Bool {
+        remoteDestination != nil && Self.isFileScheme(link)
+    }
+
+    private func isLinkAllowedForPointer(_ link: String) -> Bool {
+        if isBlockedRemoteFileLink(link) {
+            return false
+        }
+        if let cached = pointerLinkDecision, cached.link == link {
+            return cached.allowed
+        }
+        if !Self.isFileScheme(link) {
+            let allowed = TerminalLinkRequest(link: link, params: [:], isExplicit: true).isAllowedByDefaultPolicy()
+            pointerLinkDecision = (link, allowed)
+            return allowed
+        }
+        // Check local `file:` URLs off the main thread so a dead network mount
+        // never blocks the UI on Command-hover.
+        guard let url = URL(string: link),
+              url.isFileURL,
+              url.query == nil,
+              url.fragment == nil,
+              url.host.map({ $0.isEmpty || $0.caseInsensitiveCompare("localhost") == .orderedSame }) ?? true else {
+            pointerLinkDecision = (link, false)
+            return false
+        }
+        desiredFileLinkCheck = link
+        if inFlightFileChecks.contains(link) {
+            return false
+        }
+        inFlightFileChecks.insert(link)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let canonicalURL = url.standardizedFileURL.resolvingSymlinksInPath()
+            let accessible: Bool = {
+                guard let values = try? canonicalURL.resourceValues(forKeys: [
+                    .contentTypeKey, .isDirectoryKey, .isExecutableKey, .isRegularFileKey,
+                ]) else {
+                    return false
+                }
+                return values.isDirectory == true || values.isRegularFile == true
+            }()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else {
+                    return
+                }
+                self.inFlightFileChecks.remove(link)
+                guard self.desiredFileLinkCheck == link else {
+                    return
+                }
+                let allowed = accessible
+                    && !self.isBlockedRemoteFileLink(link)
+                    && TerminalLinkRequest(link: link, params: [:], isExplicit: true).isAllowedByDefaultPolicy()
+                self.pointerLinkDecision = (link, allowed)
+                if allowed {
+                    self.refreshPointer()
+                }
+            }
+        }
+        return false
+    }
+
+    private func clearHoverLink() {
+        pointerLinkDecision = nil
+        desiredFileLinkCheck = nil
+        if linkHighlightRanges != nil {
+            linkHighlightRanges = nil
+        }
+    }
+
+    /// True when `hit` belongs to terminal text (this view or `TerminalRenderView`'s
+    /// internal Metal/caret subviews), false for scroller, find bar, banner, or
+    /// other host controls.
+    func isTerminalPointerView(_ hit: NSView) -> Bool {
+        isTerminalContentView(hit)
+    }
+
+    func pointerCursorRects() -> [NSRect] {
+        var rects = [bounds]
+        for subview in subviews where !subview.isHidden && !subview.frame.isEmpty {
+            if isTerminalContentView(subview) || subview === inputShade {
+                continue
+            }
+            // Skip non-interactive subviews (such as the top progress bar) whose hitTest returns nil.
+            let center = NSPoint(x: subview.frame.midX, y: subview.frame.midY)
+            if subview.hitTest(center) == nil {
+                continue
+            }
+            let cut = subview.frame
+            var remaining: [NSRect] = []
+            remaining.reserveCapacity(rects.count + 3)
+            for rect in rects {
+                let inter = rect.intersection(cut)
+                if inter.isEmpty {
+                    remaining.append(rect)
+                    continue
+                }
+                if inter.minX > rect.minX {
+                    remaining.append(NSRect(
+                        x: rect.minX, y: rect.minY,
+                        width: inter.minX - rect.minX, height: rect.height
+                    ))
+                }
+                if rect.maxX > inter.maxX {
+                    remaining.append(NSRect(
+                        x: inter.maxX, y: rect.minY,
+                        width: rect.maxX - inter.maxX, height: rect.height
+                    ))
+                }
+                if inter.minY > rect.minY {
+                    remaining.append(NSRect(
+                        x: inter.minX, y: rect.minY,
+                        width: inter.width, height: inter.minY - rect.minY
+                    ))
+                }
+                if rect.maxY > inter.maxY {
+                    remaining.append(NSRect(
+                        x: inter.minX, y: inter.maxY,
+                        width: inter.width, height: rect.maxY - inter.maxY
+                    ))
+                }
+            }
+            rects = remaining
+        }
+        return rects
+    }
+
+    private func invalidatePointerCursorRectsIfNeeded() {
+        guard window != nil, pointerCursorRects() != cursorRectsSnapshot else {
+            return
+        }
+        window?.invalidateCursorRects(for: self)
+    }
+
+    override func resetCursorRects() {
+        let cursor = pointerCursor(modifiers: [])
+        cursorRectPointer = cursor
+        let rects = pointerCursorRects()
+        cursorRectsSnapshot = rects
+        for rect in rects {
+            addCursorRect(rect, cursor: cursor)
+        }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        updateCommandActive(heldModifierFlags().contains(.command))
+        let point = convert(event.locationInWindow, from: nil)
+        setPointer(at: point)
+    }
+
+    private func setPointer(at point: NSPoint, modifiers: NSEvent.ModifierFlags? = nil) {
+        let pointInSuperview = superview != nil ? convert(point, to: superview) : point
+        guard let hit = hitTest(pointInSuperview), isTerminalPointerView(hit) else {
+            clearHoverLink()
+            return
+        }
+        applyPointer(at: point, modifiers: modifiers)
+    }
+
+    private func applyPointer(at point: NSPoint, modifiers: NSEvent.ModifierFlags? = nil) {
+        let cursor = pointerCursor(at: point, modifiers: modifiers ?? heldModifierFlags())
+        if NSCursor.current != cursor {
+            cursor.set()
+        }
+    }
+
+    /// Applies the current pointer rule immediately when the pointer is over
+    /// this view's terminal content.
+    func refreshPointer(modifiers: NSEvent.ModifierFlags? = nil) {
+        guard let window else {
+            return
+        }
+        if pointerCursor(modifiers: []) != cursorRectPointer {
+            window.invalidateCursorRects(for: self)
+        }
+        guard RunLoop.current.currentMode != .eventTracking else {
+            return
+        }
+        if let point = pointerLocation(over: window) {
+            setPointer(at: point, modifiers: modifiers)
+        } else {
+            clearHoverLink()
+        }
+    }
+
+    private func refreshPointer(
+        modifiers: NSEvent.ModifierFlags,
+        topmostWindowNumber: Int,
+        screenLocation: NSPoint
+    ) {
+        guard let window else {
+            return
+        }
+        if pointerCursor(modifiers: []) != cursorRectPointer {
+            window.invalidateCursorRects(for: self)
+        }
+        guard RunLoop.current.currentMode != .eventTracking else {
+            return
+        }
+        guard window.windowNumber == topmostWindowNumber,
+              let point = pointerLocation(
+                  over: window,
+                  locationInWindow: window.convertPoint(fromScreen: screenLocation)
+              ) else {
+            clearHoverLink()
+            return
+        }
+        setPointer(at: point, modifiers: modifiers)
+    }
+
+    private func pointerLocation(over window: NSWindow) -> NSPoint? {
+        guard let location = pointerLocationInTopmostWindow(window) else {
+            return nil
+        }
+        return pointerLocation(over: window, locationInWindow: location)
+    }
+
+    private func pointerLocation(over window: NSWindow, locationInWindow location: NSPoint) -> NSPoint? {
+        guard window.isVisible, !isHiddenOrHasHiddenAncestor,
+              let contentView = window.contentView else {
+            return nil
+        }
+        let point = contentView.superview?.convert(location, from: nil) ?? location
+        guard let hit = contentView.hitTest(point), isTerminalPointerView(hit) else {
+            return nil
+        }
+        return convert(location, from: nil)
+    }
+
+    private func updateCommandActive(_ active: Bool) {
+        guard commandActive != active else {
+            return
+        }
+        commandActive = active
+        if !commandActive {
+            clearHoverLink()
+        }
+        updatePointerTracking()
+    }
+
+    private func shouldTrackMouse() -> Bool {
+        let state = session.state
+        if remoteInputEnabled && allowMouseReporting && state.pointerModes & 0x7 == 4 && state.follow {
+            return true
+        }
+        if allowsOsc8Links && commandActive {
+            return true
+        }
+        return false
+    }
+
+    private func updatePointerTracking() {
+        guard window != nil, shouldTrackMouse() else {
+            if let pointerTrackingArea {
+                removeTrackingArea(pointerTrackingArea)
+                self.pointerTrackingArea = nil
+            }
+            stopWindowMouseMovedFallback()
+            return
+        }
+        if pointerTrackingArea == nil {
+            var options: NSTrackingArea.Options = [
+                .activeInActiveApp,
+                .mouseEnteredAndExited,
+                .cursorUpdate,
+                .inVisibleRect,
+            ]
+            if #available(macOS 26, *) {
+                // macOS 26 can synthesize left-mouse-down events for tracking areas
+                // that request `.mouseMoved`; use the per-window monitor fallback instead.
+            } else {
+                options.insert(.mouseMoved)
+            }
+            let area = NSTrackingArea(rect: .zero, options: options, owner: self, userInfo: nil)
+            addTrackingArea(area)
+            pointerTrackingArea = area
+        }
+        startWindowMouseMovedFallback()
+    }
+
+    private func startPointerObservers() {
+        let center = NotificationCenter.default
+        if resignKeyObserver == nil {
+            resignKeyObserver = center.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                let changedWindow = notification.object as? NSWindow
+                MainActor.assumeIsolated {
+                    guard let self, let changedWindow, self.window === changedWindow else {
+                        return
+                    }
+                    let wasDragging = self.selectionDragStarted
+                    self.selectionDragStarted = false
+                    self.tracksSelectionDrag = false
+                    self.pressLocation = nil
+                    for button: TerminalMouseButton in [.left, .right, .middle] where self.pressedButtons.remove(button) != nil {
+                        let cell = self.lastPressedMouseCells[button] ?? (0, 0, 0, 0)
+                        self.sendMouse(.release, button, cell: cell, flags: [])
+                    }
+                    self.lastPressedMouseCells.removeAll()
+                    self.pressedLink = nil
+                    self.lastReportedMotion = nil
+                    self.updateCommandActive(false)
+                    self.clearHoverLink()
+                    if wasDragging {
+                        self.refreshPointer(modifiers: [])
+                    }
+                }
+            }
+        }
+        if becomeKeyObserver == nil {
+            becomeKeyObserver = center.addObserver(
+                forName: NSWindow.didBecomeKeyNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                let changedWindow = notification.object as? NSWindow
+                MainActor.assumeIsolated {
+                    guard let self, let changedWindow, self.window === changedWindow else {
+                        return
+                    }
+                    let flags = self.heldModifierFlags()
+                    self.updateCommandActive(flags.contains(.command))
+                    self.refreshPointer(modifiers: flags)
+                }
+            }
+        }
+        if resignActiveObserver == nil {
+            resignActiveObserver = center.addObserver(
+                forName: NSApplication.didResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else {
+                        return
+                    }
+                    self.updateCommandActive(false)
+                    self.clearHoverLink()
+                }
+            }
+        }
+    }
+
+    private func stopPointerObservers() {
+        let center = NotificationCenter.default
+        if let resignKeyObserver {
+            center.removeObserver(resignKeyObserver)
+            self.resignKeyObserver = nil
+        }
+        if let becomeKeyObserver {
+            center.removeObserver(becomeKeyObserver)
+            self.becomeKeyObserver = nil
+        }
+        if let resignActiveObserver {
+            center.removeObserver(resignActiveObserver)
+            self.resignActiveObserver = nil
+        }
+    }
+
+    /// Holds weak references to remote views active in a window so one `.flagsChanged`
+    /// monitor updates unfocused split panes as well as the first responder.
+    @MainActor
+    private static let pointerFlagsViews = NSHashTable<RemoteTerminalView>.weakObjects()
+
+    @MainActor
+    private static var pointerFlagsMonitor: Any?
+
+    /// Suppresses the system `.flagsChanged` monitor during pointer unit tests
+    /// so real modifier key presses cannot interfere with test assertions.
+    @MainActor
+    static var ignoresSystemFlagsMonitor = false
+
+    @MainActor
+    private static func updatePointerFlagsMonitor() {
+        if pointerFlagsViews.allObjects.isEmpty {
+            if let monitor = pointerFlagsMonitor {
+                NSEvent.removeMonitor(monitor)
+                pointerFlagsMonitor = nil
+            }
+        } else if pointerFlagsMonitor == nil {
+            pointerFlagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
+                MainActor.assumeIsolated {
+                    guard !ignoresSystemFlagsMonitor, NSApp?.isActive == true else {
+                        return
+                    }
+                    let views = pointerFlagsViews.allObjects
+                    guard !views.isEmpty else {
+                        updatePointerFlagsMonitor()
+                        return
+                    }
+                    let screenLocation = NSEvent.mouseLocation
+                    let topmostWindowNumber = NSWindow.windowNumber(
+                        at: screenLocation,
+                        belowWindowWithWindowNumber: 0
+                    )
+                    let commandHeld = event.modifierFlags.contains(.command)
+                    for view in views {
+                        view.updateCommandActive(commandHeld)
+                        view.refreshPointer(
+                            modifiers: event.modifierFlags,
+                            topmostWindowNumber: topmostWindowNumber,
+                            screenLocation: screenLocation
+                        )
+                    }
+                    updatePointerFlagsMonitor()
+                }
+                return event
+            }
+        }
+    }
+
+    /// Sends a modifier change to all active remote views. Tests call this
+    /// method to exercise the shared monitor path without global `NSEvent.mouseLocation`.
+    @MainActor
+    static func handlePointerFlagsChanged(_ modifiers: NSEvent.ModifierFlags) {
+        let commandHeld = modifiers.contains(.command)
+        for view in pointerFlagsViews.allObjects {
+            view.updateCommandActive(commandHeld)
+            view.refreshPointer(modifiers: modifiers)
+        }
+    }
+
+    /// True when the shared flags monitor tracks this view.
+    var followsPointerFlags: Bool {
+        Self.pointerFlagsViews.contains(self)
+    }
+
+    private func updatePointerFlagsFollowing() {
+        if window != nil {
+            Self.pointerFlagsViews.add(self)
+        } else {
+            Self.pointerFlagsViews.remove(self)
+        }
+        Self.updatePointerFlagsMonitor()
+    }
+
+    // MARK: macOS 26 mouseMoved fallback
+
+    @MainActor
+    private final class MouseMovedFallbackWindowState {
+        let views = NSHashTable<RemoteTerminalView>.weakObjects()
+        var monitor: Any?
+    }
+
+    @MainActor
+    private static var mouseMovedFallbackWindowStates: [ObjectIdentifier: MouseMovedFallbackWindowState] = [:]
+
+    @MainActor
+    private static func beginWindowMouseMovedFallback(view: RemoteTerminalView, window: NSWindow) {
+        let identifier = ObjectIdentifier(window)
+        let state: MouseMovedFallbackWindowState
+        if let existing = mouseMovedFallbackWindowStates[identifier] {
+            state = existing
+        } else {
+            state = MouseMovedFallbackWindowState()
+            mouseMovedFallbackWindowStates[identifier] = state
+            // Leave `acceptsMouseMovedEvents` true when tracking ends so a local
+            // SwiftTerm `TerminalView` in the same window never loses motion events.
+            window.acceptsMouseMovedEvents = true
+            state.monitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
+                MainActor.assumeIsolated {
+                    Self.dispatchWindowMouseMoved(event, windowIdentifier: identifier)
+                }
+                return event
+            }
+        }
+        state.views.add(view)
+    }
+
+    @MainActor
+    private static func endWindowMouseMovedFallback(
+        view: RemoteTerminalView,
+        identifier: ObjectIdentifier
+    ) {
+        guard let state = mouseMovedFallbackWindowStates[identifier] else {
+            return
+        }
+        state.views.remove(view)
+        guard state.views.allObjects.isEmpty else {
+            return
+        }
+        mouseMovedFallbackWindowStates.removeValue(forKey: identifier)
+        if let monitor = state.monitor {
+            NSEvent.removeMonitor(monitor)
+            state.monitor = nil
+        }
+    }
+
+    @MainActor
+    private static func dispatchWindowMouseMoved(_ event: NSEvent, windowIdentifier: ObjectIdentifier) {
+        guard let state = mouseMovedFallbackWindowStates[windowIdentifier] else {
+            return
+        }
+        for view in state.views.allObjects {
+            view.handleWindowMouseMoved(event)
+        }
+    }
+
+    private func startWindowMouseMovedFallback() {
+        guard #available(macOS 26, *) else {
+            return
+        }
+        guard pointerTrackingArea != nil, let window else {
+            stopWindowMouseMovedFallback()
+            return
+        }
+        guard mouseMovedFallbackWindow !== window else {
+            return
+        }
+        stopWindowMouseMovedFallback()
+        mouseMovedFallbackWindow = window
+        mouseMovedFallbackWindowIdentifier = ObjectIdentifier(window)
+        Self.beginWindowMouseMovedFallback(view: self, window: window)
+    }
+
+    private func stopWindowMouseMovedFallback() {
+        guard #available(macOS 26, *) else {
+            return
+        }
+        if let identifier = mouseMovedFallbackWindowIdentifier {
+            Self.endWindowMouseMovedFallback(view: self, identifier: identifier)
+        }
+        mouseMovedFallbackWindow = nil
+        mouseMovedFallbackWindowIdentifier = nil
+    }
+
+    private func handleWindowMouseMoved(_ event: NSEvent) {
+        guard pointerTrackingArea != nil,
+              shouldTrackMouse(),
+              let window else {
+            return
+        }
+        if window.firstResponder === self, event.window === window {
+            return
+        }
+        guard let point = pointerLocation(over: window) else {
+            lastReportedMotion = nil
+            clearHoverLink()
+            return
+        }
+        handleMouseMoved(at: point, modifiers: event.modifierFlags, verifiedTopmost: true)
     }
 
     /// The URI of an OSC 8 payload, "params;URI" as SwiftTerm keeps it.
@@ -1342,12 +2300,18 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
 
     /// Opens a link with SwiftTerm's policy for OSC 8 links: the target needs
     /// a scheme, unsafe local files are blocked, and other apps' schemes ask
-    /// first.
+    /// first. Remote SSH panes block `file:` links so a remote host cannot
+    /// target local files.
     private func openHyperlink(_ link: String) {
-        guard allowsOsc8Links else {
+        guard allowsOsc8Links, !isBlockedRemoteFileLink(link) else {
             return
         }
-        TerminalLinkRequest(link: link, params: [:], isExplicit: true).openDefault()
+        let request = TerminalLinkRequest(link: link, params: [:], isExplicit: true)
+        if let openLinkHandler {
+            openLinkHandler(request)
+        } else {
+            request.openDefault()
+        }
     }
 
     override func scrollWheel(with event: NSEvent) {

@@ -72,6 +72,10 @@ public struct RemoteSessionState: Sendable {
     public var mouseReporting: Bool {
         pointerModes & 0x7 != 0
     }
+    /// True when the program captured Shift so it does not bypass mouse reporting (bit 6).
+    public var mouseShiftCapture: Bool {
+        pointerModes & (1 << 6) != 0
+    }
     public var alternateScroll: Bool {
         pointerModes & (1 << 7) != 0
     }
