@@ -11,9 +11,11 @@ import SwiftUI
 /// When the draft is less than `minimum`, or when `commit` returns false, the
 /// field ignores the draft and shows the stored value again.
 ///
-/// Give the field the identity of the object that it edits, for example
-/// `.id(profile.id)`. Then a different object gets a new field with a new
-/// draft, and the old field stores its draft in the old object.
+/// Give each field a unique identity that includes the object that it edits
+/// (for example a pair of `(profile.id, settingID)` rather than `.id(profile.id)`
+/// alone, which would collide across sibling rows in a `Form` `Section`). Then
+/// a different object gets a new field with a new draft, and the old field
+/// stores its draft in the old object.
 struct CommittedIntegerField: View {
     let title: String
     let value: Int
