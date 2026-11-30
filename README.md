@@ -30,6 +30,46 @@ Mac application.
 
 ## Why Tecolot
 
+I have been working on terminal emulators for a few years, first with
+XtermSharp, and then SwiftTerm (and before that, a failed attempt in
+the Moonlight/Silverlight days) and exposed to the requirements and
+challenges from the Gnome era from Zvt and Vte.
+
+While I have maintained the SwiftTerm library for a while, I never
+used my own library in practice, other than on La Terminal because I
+did not have the time to build the configuration settings that I had
+come to love in Apple's Terminal.app.
+
+Then one day my friend Sergi told me "You have to try Warp!" not
+having any idea that had written SwiftTerm.  I was already familiar
+with Warp, but it is not really my thing for assorted reasons.  So I
+put together Tecolot, bringing some features from Terminal.app that I
+really wanted, and some that despite not wanting, I knew from years of
+user feedback on Gnome were needed (like the profiles).   
+
+Once I had a baseline of features that was close enough to
+Terminal.app, I called it a day: it was suitable for my own uses and I
+could dogfood my own library on a daily basis, and I would reap the
+fruits of improvements to the library across the board.
+
+And then Rex came into the scene, and boy did they have a nice UI, and
+I really wanted it, but I also wanted to keep using my own SwiftTerm
+library, so I started adopting various elements of Rex.  So modern
+versions of Tecolot now incorporate plenty of Rex features and user
+interface elements.
+
+Rex has a nice multiplexor that replaced Tmux, or my own
+SwiftTerm/Panes, but it is nicely integrated into their app, and I am
+exploring bringing those capabilities as well (it is a bit of a bitter
+pill to swallow, as so much work on SwiftTerm has been spent catching
+up to Ghostty performance and introducing an additional process kills
+some of those benefits).
+
+Tecolot is a MacOS-only app, because that is what I use, and have no
+plans to bring it to other platforms.
+
+## What is in Tecolot
+
 - **Native macOS workflow.** Use tab groups, Above or side tabs, split panes, Quick Look, Find,
   Print, the system font panel, Secure Keyboard Entry, AppleScript, and App
   Shortcuts.
