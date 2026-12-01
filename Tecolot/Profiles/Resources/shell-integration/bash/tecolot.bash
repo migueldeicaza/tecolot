@@ -143,7 +143,8 @@ function __tecolot_run_resume_handoff() {
     builtin return 0
   fi
   builtin local _version="" _cwd="" _line=""
-  builtin local -a _cmd=()
+  builtin local -a _cmd
+  _cmd=()
   {
     IFS= builtin read -r _version || _version=""
     IFS= builtin read -r _cwd || _cwd=""
