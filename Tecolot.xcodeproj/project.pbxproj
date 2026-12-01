@@ -827,7 +827,7 @@
 			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm";
 			requirement = {
 				kind = revision;
-				revision = 48657b624273f8952e8f3f5bd2f46a151b2c8dae;
+				revision = ec2cb009ad72ff56ef7046c5977278ea674f4f85;
 			};
 		};
 		5A81CE0000000001AAAA0003 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
