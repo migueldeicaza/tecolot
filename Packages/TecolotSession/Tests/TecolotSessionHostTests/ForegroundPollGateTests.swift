@@ -472,13 +472,10 @@ struct SessionInfoPollTests {
         #expect(probes(host) == afterInput)
     }
 
-    @Test func backgroundChildUsesFallbackAndStopsWhenChildExits() async throws {
+    @Test func backgroundChildUsesExitWatchAndStopsWhenChildExits() async throws {
         // `read` is a shell builtin, so once `sleep 2` exits silently in the
         // background, the foreground shell has no children and produces no output.
         let host = makeHost(executable: "/bin/sh", arguments: ["-c", "sleep 2 & while read line; do :; done"])
-        host.queue.sync {
-            host.infoFallbackSeconds = 1
-        }
         try host.start()
         defer { host.terminate(signal: SIGKILL) }
         let client = try TestClient(host: host)
@@ -487,7 +484,18 @@ struct SessionInfoPollTests {
         try await client.wait("background child detected", timeout: 3) {
             self.lastInfo($0)?.hasChildren == true
         }
-        // Fallback detects the silent background exit and clears hasChildren.
+        #if canImport(Darwin)
+        // Once settled, Darwin relies on the kqueue exit watch with no timer active.
+        try await Task.sleep(for: .milliseconds(1200))
+        let watchState = host.queue.sync {
+            (watching: host.hasActiveBackgroundChildWatch, timer: host.hasActiveInfoTimer)
+        }
+        if lastInfo(client)?.hasChildren == true {
+            #expect(watchState.watching)
+            #expect(!watchState.timer)
+        }
+        #endif
+        // Exit watch detects the silent background exit and clears hasChildren.
         try await client.wait("background child exited", timeout: 5) {
             self.lastInfo($0)?.hasChildren == false
         }
@@ -495,4 +503,63 @@ struct SessionInfoPollTests {
         try await Task.sleep(for: .milliseconds(2200))
         #expect(probes(host) == afterExit)
     }
+
+    #if canImport(Darwin)
+    @Test func backgroundModePreservesUnchangedCandidatesAndOmitsNewOnesUntilLive() async throws {
+        let host = makeHost(executable: "/bin/sh", arguments: ["-c", "sleep 30"])
+        try host.start()
+        defer { host.terminate(signal: SIGKILL) }
+        let client = try TestClient(host: host, capabilities: [.infoReports])
+        defer { client.close() }
+        try await firstInfo(client)
+        try await client.wait("live candidates arrive", timeout: 3) {
+            self.lastInfo($0)?.candidates.isEmpty == false
+        }
+        let liveCandidates = lastInfo(client)?.candidates ?? []
+        #expect(!liveCandidates.isEmpty)
+
+        // Switching to `.background` while the same foreground process keeps running
+        // preserves `candidates` instead of downgrading (review #9).
+        client.channel.send(SetInfoReportsMessage(mode: .off))
+        try await Task.sleep(for: .milliseconds(200))
+        client.channel.send(SetInfoReportsMessage(mode: .background))
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(lastInfo(client)?.candidates == liveCandidates)
+
+        // Verify currentInfo() always includes candidates on Darwin.
+        let snapshot = host.currentInfo()
+        #expect(!snapshot.candidates.isEmpty)
+
+        // Transitioning `.background` -> `.live` triggers an immediate probe.
+        let probesBefore = probes(host)
+        client.channel.send(SetInfoReportsMessage(mode: .live))
+        try await client.wait("live transition probes immediately", timeout: 3) { _ in
+            self.probes(host) > probesBefore
+        }
+        #expect(lastInfo(client)?.candidates.isEmpty == false)
+    }
+
+    @Test func unreapedZombieBackgroundChildDoesNotSpinProbeLoop() async throws {
+        // Fork a child that exits immediately while the parent never calls wait(),
+        // leaving an unreaped zombie child of the foreground process (review #1).
+        let python = "/usr/bin/python3"
+        guard FileManager.default.isExecutableFile(atPath: python) else {
+            return
+        }
+        let script = "import os, time; pid = os.fork(); os._exit(0) if pid == 0 else time.sleep(10)"
+        let host = makeHost(executable: python, arguments: ["-c", script])
+        try host.start()
+        defer { host.terminate(signal: SIGKILL) }
+        let client = try TestClient(host: host)
+        defer { client.close() }
+        try await firstInfo(client)
+        try await Task.sleep(for: .milliseconds(1500))
+        let countAfterSettle = probes(host)
+        let watching = host.queue.sync { host.hasActiveBackgroundChildWatch }
+        #expect(!watching)
+        try await Task.sleep(for: .milliseconds(1500))
+        // Must not spin: at most 1–2 probes in 1.5s, never hundreds.
+        #expect(probes(host) - countAfterSettle <= 3)
+    }
+    #endif
 }

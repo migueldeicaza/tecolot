@@ -10,6 +10,8 @@
 import AppKit
 import Observation
 import SwiftTerm
+import Synchronization
+import TecolotProcessInfo
 import TecolotSessionHost
 import TecolotWire
 import SwiftUI
@@ -113,6 +115,36 @@ final class TerminalPaneNode: Identifiable {
     }
 }
 
+/// Holds per-pane `ForegroundJobSelector` instances (and their `execve()`-safe caches)
+/// across background inspection sweeps.
+private final class ForegroundSelectorStore: Sendable {
+    private let table = Mutex<[UUID: ForegroundJobSelector]>([:])
+
+    func select(targets: [(id: UUID, descriptor: Int32, shellPID: Int32)?]) -> [ForegroundSelection?] {
+        table.withLock { selectors in
+            targets.map { target -> ForegroundSelection? in
+                guard let target else {
+                    return nil
+                }
+                var selector = selectors[target.id] ?? ForegroundJobSelector()
+                let selection = selector.select(descriptor: target.descriptor, shellPID: target.shellPID)
+                selectors[target.id] = selector
+                return selection
+            }
+        }
+    }
+
+    func retainOnly(_ liveIDs: Set<UUID>) {
+        table.withLock { selectors in
+            selectors = selectors.filter { liveIDs.contains($0.key) }
+        }
+    }
+
+    func removeAll() {
+        table.withLock { $0.removeAll() }
+    }
+}
+
 @Observable
 @MainActor
 final class TerminalPaneWorkspace {
@@ -141,7 +173,7 @@ final class TerminalPaneWorkspace {
     /// Identifies the current `processTask`. A cancelled task that continues
     /// for a short time does not change `processTaskWake`.
     @ObservationIgnored private var processTaskGeneration: UInt64 = 0
-    @ObservationIgnored private var jobIconResolvers: [UUID: TerminalForegroundJobIconResolver] = [:]
+    @ObservationIgnored private let jobSelectors = ForegroundSelectorStore()
     @ObservationIgnored private var iconPreferencesObserver: DefaultsValueObserver<PaneIconInspectionPreferences.Value>?
     @ObservationIgnored private var iconPreferences = PaneIconInspectionPreferences(
         iconCount: TabStripPreferences.effectiveIconCount(.standard),
@@ -428,16 +460,14 @@ final class TerminalPaneWorkspace {
         )
     }
 
-    /// Visible headers and tab icons need fresh jobs, including zoom-hidden panes.
-    /// Dormant and background groups keep cached identities without polling.
+    /// Visible headers and tab icons need fresh jobs, including zoom-hidden panes
+    /// and live tabs in background groups whose rows are visible in another window's sidebar.
     var needsProcessInspection: Bool {
-        guard
-            !NSApp.isHidden, let tab = owningTab, let group = tab.group,
-            let manager = windowManager,
-            let owner = manager.window(showing: group) as? TerminalWindowController else {
+        guard !NSApp.isHidden, let tab = owningTab, let group = tab.group, let manager = windowManager else {
             return false
         }
         if
+            let owner = manager.window(showing: group) as? TerminalWindowController,
             let window = owner.window, window.isVisible, !window.isMiniaturized, window.occlusionState.contains(.visible),
             group.selection == tab.id, hostView?.cardsEnabled == true, hostView?.showsPaneHeaders == true {
             return true
@@ -478,14 +508,14 @@ final class TerminalPaneWorkspace {
         for controller in controllers {
             controller.setRemoteInfoMode(mode)
             if !iconPreferences.tracking {
-                controller.updatePaneExecutablePath(nil)
+                controller.clearDetectedProgramFacts()
             }
         }
         guard wanted else {
             processTask?.cancel()
             processTask = nil
             processTaskWake = nil
-            jobIconResolvers.removeAll()
+            jobSelectors.removeAll()
             return
         }
         scheduleProcessInspectionIfNeeded(probeActiveImmediately: true)
@@ -493,7 +523,7 @@ final class TerminalPaneWorkspace {
 
     nonisolated static func localProcessSchedule(
         wantsProgramInfo: Bool,
-        panes: [(schedule: ForegroundPollGate.Schedule, hasExecutablePath: Bool)]
+        panes: [(schedule: ForegroundPollGate.Schedule, hasProbed: Bool)]
     ) -> ForegroundPollGate.Schedule {
         guard wantsProgramInfo else {
             return .idle
@@ -506,13 +536,13 @@ final class TerminalPaneWorkspace {
             case .active:
                 next = .active
             case .fallback:
-                if !pane.hasExecutablePath {
+                if !pane.hasProbed {
                     next = .active
                 } else if next == .idle {
                     next = .fallback
                 }
             case .idle:
-                if !pane.hasExecutablePath {
+                if !pane.hasProbed {
                     next = .active
                 }
             }
@@ -559,13 +589,13 @@ final class TerminalPaneWorkspace {
 
     private func nextLocalProcessSchedule() -> ForegroundPollGate.Schedule {
         let localPanes = controllers.compactMap {
-            controller -> (schedule: ForegroundPollGate.Schedule, hasExecutablePath: Bool)? in
+            controller -> (schedule: ForegroundPollGate.Schedule, hasProbed: Bool)? in
             guard
                 controller.persistentView == nil,
                 let process = controller.terminal?.process, process.running else {
                 return nil
             }
-            return (controller.foregroundPollGate.schedule, controller.panePresentation.executablePath != nil)
+            return (controller.foregroundPollGate.schedule, controller.hasProbedForeground)
         }
         return Self.localProcessSchedule(wantsProgramInfo: wantsProgramInfo, panes: localPanes)
     }
@@ -659,67 +689,34 @@ final class TerminalPaneWorkspace {
         // Recheck after each suspension; no process syscalls for hidden groups.
         let panes = controllers
         let probes = panes.map {
-            controller -> (descriptor: Int32, shellPID: Int32, token: ForegroundPollGate.ProbeToken)? in
+            controller -> (id: UUID, descriptor: Int32, shellPID: Int32, token: ForegroundPollGate.ProbeToken)? in
             guard
                 controller.persistentView == nil,
                 let process = controller.terminal?.process, process.running else {
                 return nil
             }
-            // Quiet panes keep the last executable path until new output or input.
-            guard controller.panePresentation.executablePath == nil || controller.foregroundPollGate.shouldProbe else {
+            // Quiet panes keep the last match until new output or input.
+            guard !controller.hasProbedForeground || controller.foregroundPollGate.shouldProbe else {
                 return nil
             }
-            return (process.childfd, process.shellPid, controller.foregroundPollGate.beginProbe())
+            return (controller.id, process.childfd, process.shellPid, controller.foregroundPollGate.beginProbe())
         }
         guard probes.contains(where: { $0 != nil }) else {
             return false
         }
         let targets = probes.map { probe in
-            probe.map { (descriptor: $0.descriptor, shellPID: $0.shellPID) }
+            probe.map { (id: $0.id, descriptor: $0.descriptor, shellPID: $0.shellPID) }
         }
+        let selectors = jobSelectors
         let results = await Task.detached(priority: .utility) {
-            let inspector = SystemTerminalProcessInspector()
-            return targets.map {
-                target -> (snapshot: TerminalForegroundJobSnapshot?, pendingExec: Bool) in
-                guard
-                    let target,
-                    let group = inspector.foregroundProcessGroup(for: target.descriptor) else {
-                    return (nil, false)
-                }
-                let processes = inspector.foregroundProcesses(in: group)
-                guard inspector.foregroundProcessGroup(for: target.descriptor) == group else {
-                    return (nil, false)
-                }
-                // Check every member in the foreground group so a held exec in a
-                // later pipeline stage (for example `cat x | ./tool`) is found too.
-                var pendingExec = false
-                if group != target.shellPID, !processes.isEmpty {
-                    let shellPath = inspector.executablePath(for: target.shellPID)
-                    if let shellPath, !shellPath.isEmpty {
-                        pendingExec = processes.contains { member in
-                            let match = member.didExec != true && member.executablePath == shellPath
-                            return ForegroundPollGate.isPendingExec(
-                                shellPID: target.shellPID,
-                                shellPath: shellPath,
-                                leaderPID: member.processID,
-                                leaderPath: member.executablePath,
-                                leaderHasChildren: match && inspector.hasChildren(member.processID),
-                                leaderDidExec: member.didExec
-                            )
-                        }
-                    }
-                }
-                return (.init(processGroup: group, processes: processes), pendingExec)
-            }
+            selectors.select(targets: targets)
         }.value
         guard !Task.isCancelled, needsProcessInspection else {
             return true
         }
         let liveIDs = Set(controllers.map(\.id))
-        jobIconResolvers = jobIconResolvers.filter {
-            liveIDs.contains($0.key)
-        }
-        for (controller, (probe, result)) in zip(panes, zip(probes, results)) {
+        jobSelectors.retainOnly(liveIDs)
+        for (controller, (probe, selection)) in zip(panes, zip(probes, results)) {
             guard let probe else {
                 continue
             }
@@ -741,13 +738,17 @@ final class TerminalPaneWorkspace {
             // A probe from before a process restart can pass the descriptor
             // check when the new PTY gets the same descriptor number. Then
             // `record` rejects the token, and the result is stale.
-            guard controller.foregroundPollGate.record(probe.token, pendingExec: result.pendingExec) else {
+            guard controller.foregroundPollGate.record(probe.token, pendingExec: selection?.hasPendingExec ?? false) else {
                 continue
             }
-            var resolver = jobIconResolvers[controller.id] ?? TerminalForegroundJobIconResolver()
-            let path = resolver.executablePath(for: result.snapshot, descriptor: probe.descriptor)
-            jobIconResolvers[controller.id] = resolver
-            controller.updatePaneExecutablePath(path)
+            if let selection {
+                controller.racedProbeRetries = 0
+                controller.updateForegroundSelection(selection)
+            } else if controller.racedProbeRetries < 2 {
+                // Raced mid-inspection: keep previous identity and schedule a bounded retry.
+                controller.racedProbeRetries += 1
+                controller.foregroundPollGate.noteActivity()
+            }
         }
         return true
     }

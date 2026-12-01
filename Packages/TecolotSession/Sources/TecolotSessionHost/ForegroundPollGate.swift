@@ -7,6 +7,8 @@
 // remote panes, and the app uses it for local panes.
 //
 
+import TecolotProcessInfo
+
 /// Runs foreground-process probes only after terminal activity.
 ///
 /// Most foreground process changes write output to the PTY or follow user
@@ -194,17 +196,15 @@ public struct ForegroundPollGate: Sendable, Equatable {
         leaderHasChildren: Bool = false,
         leaderDidExec: Bool? = nil
     ) -> Bool {
-        guard
-            shellPID > 0, leaderPID > 0, leaderPID != shellPID,
-            !leaderHasChildren,
-            leaderDidExec != true,
-            let shellPath, !shellPath.isEmpty,
-            let leaderPath, shellPath == leaderPath else {
-            return false
-        }
-        if let shellName, let leaderName, !shellName.isEmpty, !leaderName.isEmpty {
-            return shellName == leaderName
-        }
-        return true
+        ProcessFactsReader.isPendingExec(
+            shellPID: shellPID,
+            shellPath: shellPath,
+            shellName: shellName,
+            leaderPID: leaderPID,
+            leaderPath: leaderPath,
+            leaderName: leaderName,
+            leaderHasChildren: leaderHasChildren,
+            leaderDidExec: leaderDidExec
+        )
     }
 }
