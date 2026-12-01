@@ -1,77 +1,107 @@
 import AppKit
+import TecolotProcessInfo
+import TecolotWire
 import Testing
 @testable import Tecolot
 
 @MainActor
 struct TerminalAppIconResolverTests {
-    @Test func versionedExecutablesUseKnownIdentities() {
+    @Test func versionedExecutablesAndClaudeVersionsMatchCatalog() {
+        let matcher = ProgramGlyphCatalog.matcher
         let versions = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".local/share/claude/versions")
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe") == "claude")
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: "/opt/homebrew/Caskroom/codex/0.172.0/bin/codex") == "codex")
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: "/opt/bin/codex-aarch64-apple-darwin") == "codex")
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: versions.appendingPathComponent("2.1.294").path) == "claude")
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: "/opt/bin/python3.13") == "python3")
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: "/opt/bin/python3.13.1") == "python3")
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: "/usr/bin/perl5.34") == "perl")
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: "/opt/bin/php8.4") == "php")
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: "/opt/bin/ruby3.3") == "ruby")
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: "/tmp/2.1.294") == "2.1.294")
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: "/tmp/claude/versions/2.1.294") == "2.1.294")
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: "/opt/bin/python3.13-helper") == "python3.13-helper")
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: versions.appendingPathComponent("unrelated").path) == "unrelated")
+        #expect(matcher.match(executablePath: "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe").id == "claude")
+        #expect(matcher.match(executablePath: "/opt/homebrew/Caskroom/codex/0.172.0/bin/codex").id == "codex")
+        #expect(matcher.match(executablePath: "/opt/bin/codex-aarch64-apple-darwin").id == "codex")
+        #expect(matcher.match(executablePath: versions.appendingPathComponent("2.1.294").path).id == "claude")
+        #expect(matcher.match(executablePath: "/opt/bin/python3.13").id == "python")
+        #expect(matcher.match(executablePath: "/opt/bin/python3.13.1").id == "python")
+        #expect(matcher.match(executablePath: "/opt/bin/python3.12.exe").id == "python")
+        #expect(matcher.match(executablePath: "/usr/bin/perl5.34").id == "perl")
+        #expect(matcher.match(executablePath: "/opt/bin/php8.4").id == "php")
+        #expect(matcher.match(executablePath: "/opt/bin/ruby3.3").id == "ruby")
+        #expect(matcher.match(executablePath: "/opt/homebrew/bin/emacs-30.2").id == "emacs")
+        #expect(matcher.match(executablePath: "/tmp/2.1.294").id == nil)
+        #expect(matcher.match(executablePath: "/tmp/claude/versions/2.1.294").id == nil)
+        #expect(matcher.match(executablePath: "/opt/bin/python3.13-helper").id == nil)
+        #expect(matcher.match(executablePath: versions.appendingPathComponent("unrelated").path).id == nil)
+        #expect(matcher.match(executablePath: "/opt/bin/nvim.sh").id == nil)
     }
 
-    @Test func claudeVersionsMatchWhetherOrNotTheDirectoryExists() throws {
-        let home = FileManager.default.temporaryDirectory
-            .appendingPathComponent("icon-resolver-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: home) }
-        let versions = home.appendingPathComponent(".local/share/claude/versions")
-        let executable = URL(fileURLWithPath: versions.path + "/2.1.294")
-        let other = URL(fileURLWithPath: home.path + "/.local/share/claude/other")
-        #expect(TerminalAppIconResolver.isClaudeVersionsDirectory(executable.deletingLastPathComponent(), home: home))
-        #expect(!TerminalAppIconResolver.isClaudeVersionsDirectory(other, home: home))
-        try FileManager.default.createDirectory(at: versions, withIntermediateDirectories: true)
-        #expect(TerminalAppIconResolver.isClaudeVersionsDirectory(executable.deletingLastPathComponent(), home: home))
-        #expect(TerminalAppIconResolver.isClaudeVersionsDirectory(URL(fileURLWithPath: versions.path + "/"), home: home))
-        #expect(!TerminalAppIconResolver.isClaudeVersionsDirectory(other, home: home))
+    @Test func newCatalogEntriesMatchScriptsAndModules() {
+        let matcher = ProgramGlyphCatalog.matcher
+        let gemini = ProcessFacts(
+            name: "node",
+            path: "/opt/homebrew/Cellar/node/25.2.1/bin/node",
+            argv0: "node",
+            script: "/opt/homebrew/lib/node_modules/@google/gemini-cli/dist/index.js"
+        )
+        #expect(matcher.match(candidates: [gemini], isLocal: true).id == "gemini")
+
+        let copilot = ProcessFacts(
+            name: "node",
+            path: "/opt/bin/node",
+            argv0: "node",
+            script: "/opt/lib/node_modules/@github/copilot/npm-loader.js"
+        )
+        #expect(matcher.match(candidates: [copilot], isLocal: true).id == "copilot")
+
+        let aider = ProcessFacts(name: "python3", path: "/opt/bin/python3", argv0: "python3", pythonModule: "aider")
+        #expect(matcher.match(candidates: [aider], isLocal: true).id == "aider")
+
+        for (command, expectedID) in [
+            ("amp", "amp"),
+            ("cursor-agent", "cursor-agent"),
+            ("agent", "cursor-agent"),
+            ("hx", "hx"),
+            ("nano", "nano"),
+            ("micro", "micro"),
+            ("tig", "tig"),
+            ("gitui", "gitui"),
+            ("btop", "btop"),
+            ("tmux", "tmux"),
+            ("zellij", "zellij"),
+            ("k9s", "k9s"),
+            ("bat", "bat"),
+            ("delta", "delta"),
+            ("make", "make"),
+            ("cargo", "cargo"),
+            ("rustc", "cargo"),
+            ("go", "go"),
+            ("swift", "swift"),
+            ("xcodebuild", "xcodebuild"),
+            ("man", "man"),
+            ("deno", "deno"),
+        ] {
+            #expect(matcher.match(executablePath: "/opt/bin/" + command).id == expectedID)
+        }
     }
 
-    @Test func identityUsesExecutableBasename() {
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: nil) == nil)
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: "") == nil)
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: "/opt/bin/Node") == "node")
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: "/Applications/Example.app/Contents/MacOS/Example") == "example")
-        #expect(TerminalAppIconResolver.identity(forExecutablePath: "/Users/example/.local/bin/agy") == "agy")
-    }
-
-    @Test func brandMappingUsesOnlyBundledArtwork() {
-        #expect(TerminalAppIconResolver.brandAssetName(for: "bun") == "TerminalBrand-bun")
-        #expect(TerminalAppIconResolver.brandAssetName(for: "git") == "TerminalBrand-git")
-        #expect(TerminalAppIconResolver.brandAssetName(for: "lazygit") == nil)
-        #expect(TerminalAppIconResolver.brandAssetName(for: "node") == "TerminalBrand-node")
-        #expect(TerminalAppIconResolver.brandAssetName(for: "nodejs") == "TerminalBrand-node")
-        #expect(TerminalAppIconResolver.brandAssetName(for: "python3") == "TerminalBrand-python")
-        #expect(TerminalAppIconResolver.brandAssetName(for: "ipython") == "TerminalBrand-python")
-        #expect(TerminalAppIconResolver.brandAssetName(for: "claude") == "TerminalBrand-claude")
-        #expect(TerminalAppIconResolver.brandAssetName(for: "claude-code") == "TerminalBrand-claude")
-        #expect(TerminalAppIconResolver.brandAssetName(for: "codex") == "TerminalBrand-codex")
-        #expect(TerminalAppIconResolver.bundleIdentifiers(for: "claude") == ["com.anthropic.claudefordesktop"])
-        #expect(TerminalAppIconResolver.bundleIdentifiers(for: "codex") == ["com.openai.codex", "com.openai.chat"])
-        #expect(TerminalAppIconResolver.prefersInstalledAppIcon("claude"))
-        #expect(TerminalAppIconResolver.prefersInstalledAppIcon("codex"))
-        #expect(TerminalAppIconResolver.prefersInstalledAppIcon("agy"))
-        #expect(!TerminalAppIconResolver.prefersBrandIcon("claude"))
-        #expect(!TerminalAppIconResolver.prefersBrandIcon("codex"))
-        #expect(TerminalAppIconResolver.bundleIdentifiers(for: "agy") == ["com.google.antigravity"])
-        #expect(TerminalAppIconResolver.isRecognizedCommand("agy"))
+    @Test func catalogIconPreferencesAndBrandMapping() {
+        #expect(ProgramGlyphCatalog.entry(forID: "bun").brandAsset == "TerminalBrand-bun")
+        #expect(ProgramGlyphCatalog.entry(forID: "bun").iconPreference == .default)
+        #expect(ProgramGlyphCatalog.entry(forID: "git").brandAsset == "TerminalBrand-git")
+        #expect(ProgramGlyphCatalog.entry(forID: "git").iconPreference == .brandAsset)
+        #expect(ProgramGlyphCatalog.entry(forID: "lazygit").brandAsset == nil)
+        #expect(ProgramGlyphCatalog.entry(forID: "node").brandAsset == "TerminalBrand-node")
+        #expect(ProgramGlyphCatalog.entry(forID: "python").brandAsset == "TerminalBrand-python")
+        #expect(ProgramGlyphCatalog.entry(forID: "python").bundleIDs.isEmpty)
+        #expect(ProgramGlyphCatalog.entry(forID: "claude").brandAsset == "TerminalBrand-claude")
+        #expect(ProgramGlyphCatalog.entry(forID: "codex").brandAsset == "TerminalBrand-codex")
+        #expect(ProgramGlyphCatalog.entry(forID: "claude").bundleIDs == ["com.anthropic.claudefordesktop"])
+        #expect(ProgramGlyphCatalog.entry(forID: "codex").bundleIDs == ["com.openai.codex", "com.openai.chat"])
+        #expect(ProgramGlyphCatalog.entry(forID: "agy").bundleIDs == ["com.google.antigravity"])
+        #expect(ProgramGlyphCatalog.entry(forID: "claude").iconPreference == .installedApp)
+        #expect(ProgramGlyphCatalog.entry(forID: "codex").iconPreference == .installedApp)
+        #expect(ProgramGlyphCatalog.entry(forID: "agy").iconPreference == .installedApp)
         #expect(ProgramGlyphCatalog.entry(forExecutablePath: "/Users/example/.local/bin/agy").id == "agy")
-        #expect(TerminalAppIconResolver.bundleIdentifiers(for: "git").isEmpty)
+        #expect(ProgramGlyphCatalog.entry(forID: "git").bundleIDs.isEmpty)
     }
 
     @Test func bundledBrandImagesLoadFromTheApp() throws {
         for command in ["bun", "git", "perl", "python", "php", "node", "ruby", "dotnet", "hermes", "opencode", "pi", "htop", "claude", "codex"] {
-            let name = try #require(TerminalAppIconResolver.brandAssetName(for: command))
+            let entry = ProgramGlyphCatalog.entry(forID: command)
+            let name = try #require(entry.brandAsset)
             let image = try #require(NSImage(named: name))
             #expect(image.size.width > 0)
             #expect(image.size.height > 0)
@@ -90,14 +120,13 @@ struct TerminalAppIconResolverTests {
             ("hermes", "hermes"),
             ("opencode", "opencode"),
             ("pi", "pi"),
-            ("htop", "htop")
+            ("htop", "htop"),
         ] {
             let path = "/opt/bin/" + executable
-            let identity = TerminalAppIconResolver.identity(forExecutablePath: path) ?? ""
-            #expect(TerminalAppIconResolver.isRecognizedCommand(identity))
-            #expect(TerminalAppIconResolver.brandAssetName(for: identity) == "TerminalBrand-" + brand)
-            #expect(TerminalAppIconResolver.prefersBrandIcon(identity))
-            #expect(ProgramGlyphCatalog.entry(forExecutablePath: path).id == brand)
+            let entry = ProgramGlyphCatalog.entry(forExecutablePath: path)
+            #expect(entry.id == brand)
+            #expect(entry.brandAsset == "TerminalBrand-" + brand)
+            #expect(entry.iconPreference == .brandAsset)
         }
     }
 
@@ -107,20 +136,30 @@ struct TerminalAppIconResolverTests {
         }
         let expectedSize = NSWorkspace.shared.icon(forFile: app.path).size
         let resolver = TerminalAppIconResolver()
-        #expect(resolver.icon(forExecutablePath: "/Users/example/.local/bin/agy").size == expectedSize)
-        #expect(resolver.tabGlyph(for: "agy").size == expectedSize)
+        let match = ProgramGlyphCatalog.matcher.match(executablePath: "/Users/example/.local/bin/agy")
+        #expect(resolver.icon(for: match).size == expectedSize)
+        #expect(resolver.resolvedTabIcon(for: match).image.size == expectedSize)
     }
 
-    @Test func executableInsideAppUsesAppIcon() throws {
+    @Test func executableInsideAppUsesAppIconForLocalOnly() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let app = directory.appendingPathComponent("IconTest.app")
         let executable = app.appendingPathComponent("Contents/MacOS/bun")
         try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         try Data().write(to: executable)
+
         let expected = NSWorkspace.shared.icon(forFile: app.path)
-        let actual = TerminalAppIconResolver().icon(forExecutablePath: executable.path)
-        #expect(actual.tiffRepresentation == expected.tiffRepresentation)
+        let localMatch = ProgramGlyphCatalog.matcher.match(executablePath: executable.path, isLocal: true)
+        let actualLocal = TerminalAppIconResolver().icon(for: localMatch)
+        #expect(actualLocal.tiffRepresentation == expected.tiffRepresentation)
+
+        // Remote pane (`isLocal: false`) sets `localPath == nil` and never hits local `.app` on disk.
+        let remoteMatch = ProgramGlyphCatalog.matcher.match(executablePath: executable.path, isLocal: false)
+        #expect(remoteMatch.localPath == nil)
+        let bunBrand = try #require(NSImage(named: "TerminalBrand-bun"))
+        let actualRemote = TerminalAppIconResolver().icon(for: remoteMatch)
+        #expect(actualRemote.tiffRepresentation == bunBrand.tiffRepresentation)
     }
 
     @Test func gitInsideAnAppUsesTheGitIcon() throws {
@@ -130,21 +169,25 @@ struct TerminalAppIconResolverTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         try Data().write(to: executable)
         let expected = try #require(NSImage(named: "TerminalBrand-git"))
-        let actual = TerminalAppIconResolver().icon(forExecutablePath: executable.path)
+        let match = ProgramGlyphCatalog.matcher.match(executablePath: executable.path, isLocal: true)
+        let actual = TerminalAppIconResolver().icon(for: match)
         #expect(actual.tiffRepresentation == expected.tiffRepresentation)
-        #expect(TerminalAppIconResolver.prefersBrandIcon("git"))
-        #expect(!TerminalAppIconResolver.prefersBrandIcon("bun"))
+        #expect(ProgramGlyphCatalog.entry(forID: "git").iconPreference == .brandAsset)
+        #expect(ProgramGlyphCatalog.entry(forID: "bun").iconPreference == .default)
     }
 
     @Test func fallbackCoversShellsRemoteCommandsAndUnknownProcesses() {
         for command in ["bash", "zsh", "fish", "nu", "elvish", "unknown", ""] {
-            #expect(TerminalAppIconResolver.fallbackSymbolName(for: command) == "terminal")
+            let entry = ProgramGlyphCatalog.entry(forExecutablePath: command.isEmpty ? nil : "/bin/" + command)
+            #expect(entry.id == "terminal")
+            #expect(entry.symbol == "terminal")
         }
-        #expect(TerminalAppIconResolver.fallbackSymbolName(for: "ssh") == "network")
-        #expect(TerminalAppIconResolver.fallbackSymbolName(for: "python3") == "chevron.left.forwardslash.chevron.right")
+        #expect(ProgramGlyphCatalog.entry(forID: "ssh").symbol == "network")
+        #expect(ProgramGlyphCatalog.entry(forID: "python").symbol == "chevron.left.forwardslash.chevron.right")
         let resolver = TerminalAppIconResolver()
-        let icon = resolver.icon(forExecutablePath: "/missing/unknown-command")
+        let match = ProgramGlyphCatalog.matcher.match(executablePath: "/missing/unknown-command")
+        let icon = resolver.icon(for: match)
         #expect(icon.size.width > 0)
-        #expect(resolver.icon(forExecutablePath: "/missing/unknown-command") === icon)
+        #expect(resolver.icon(for: match) === icon)
     }
 }

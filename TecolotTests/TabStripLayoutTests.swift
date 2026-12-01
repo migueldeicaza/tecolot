@@ -117,9 +117,9 @@ struct TabIconStackTests {
             #expect(ProgramGlyphCatalog.entry(forExecutablePath: "/bin/" + command) == ProgramGlyphCatalog.terminal)
         }
         #expect(ProgramGlyphCatalog.entries.allSatisfy {
-            $0.id == "terminal" || TerminalAppIconResolver.fallbackSymbolName(for: $0.id) != "terminal"
-                || TerminalAppIconResolver.brandAssetName(for: $0.id) != nil
-                || !TerminalAppIconResolver.bundleIdentifiers(for: $0.id).isEmpty
+            $0.id == "terminal" || $0.symbol != "terminal"
+                || $0.brandAsset != nil
+                || !$0.bundleIDs.isEmpty
         })
     }
 
@@ -137,10 +137,11 @@ struct TabIconStackTests {
         // Deliberately decode ids only. Reference names, aliases, colors and
         // artwork are not inputs to the application or its catalog.
         let reference = try JSONDecoder().decode([ReferenceID].self, from: Data(contentsOf: Self.referenceCatalogURL))
-        let unsupported = Set(reference.map(\.id).filter {
-            $0 != "terminal" && TerminalAppIconResolver.fallbackSymbolName(for: $0) == "terminal"
-                && TerminalAppIconResolver.brandAssetName(for: $0) == nil
-                && TerminalAppIconResolver.bundleIdentifiers(for: $0).isEmpty
+        let unsupported = Set(reference.map(\.id).filter { id in
+            guard id != "terminal" else { return false }
+            let entry = ProgramGlyphCatalog.entry(forID: id)
+            return entry.id == "terminal"
+                || (entry.symbol == "terminal" && entry.brandAsset == nil && entry.bundleIDs.isEmpty)
         })
         #expect(Set(ProgramGlyphCatalog.entries.map(\.id)).isDisjoint(with: unsupported))
     }

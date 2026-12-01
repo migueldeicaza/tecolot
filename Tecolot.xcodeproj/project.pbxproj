@@ -22,6 +22,7 @@
 		7EC05E55000000000000000C /* TecolotSessionDaemon in Frameworks */ = {isa = PBXBuildFile; productRef = 7EC05E55000000000000000B /* TecolotSessionDaemon */; };
 		7EC05E550000000000000018 /* tecolot-sessiond in Embed Session Helper */ = {isa = PBXBuildFile; fileRef = 7EC05E55000000000000000E /* tecolot-sessiond */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		7EC05E550000000000000021 /* TecolotSessionHost in Frameworks */ = {isa = PBXBuildFile; productRef = 7EC05E550000000000000020 /* TecolotSessionHost */; };
+		7EC05E550000000000000023 /* TecolotProcessInfo in Frameworks */ = {isa = PBXBuildFile; productRef = 7EC05E550000000000000022 /* TecolotProcessInfo */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -112,6 +113,7 @@
 				7EC05E550000000000000009 /* TecolotWire in Frameworks */,
 				7EC05E55000000000000000A /* TecolotTransport in Frameworks */,
 				7EC05E550000000000000021 /* TecolotSessionHost in Frameworks */,
+				7EC05E550000000000000023 /* TecolotProcessInfo in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -204,6 +206,7 @@
 				7EC05E550000000000000005 /* TecolotWire */,
 				7EC05E550000000000000006 /* TecolotTransport */,
 				7EC05E550000000000000020 /* TecolotSessionHost */,
+				7EC05E550000000000000022 /* TecolotProcessInfo */,
 			);
 			productName = Tecolot;
 			productReference = 497C9E172E426320008DBCC0 /* Tecolot.app */;
@@ -877,6 +880,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 7EC05E550000000000000001 /* XCLocalSwiftPackageReference "Packages/TecolotSession" */;
 			productName = TecolotSessionHost;
+		};
+		7EC05E550000000000000022 /* TecolotProcessInfo */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 7EC05E550000000000000001 /* XCLocalSwiftPackageReference "Packages/TecolotSession" */;
+			productName = TecolotProcessInfo;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -85,8 +85,7 @@ final class ContentHeaderView: NSView {
         titleField.stringValue = title
         directory.configure(path: pane?.titlebarWorkingDirectory, title: "", hasActivity: false)
         directory.isHidden = pane?.titlebarWorkingDirectory == nil
-        let iconSource = pane?.programStatus.tabStatus.app ?? pane?.panePresentation.executablePath
-        glyph.image = TerminalAppIconResolver.shared.icon(forExecutablePath: iconSource)
+        glyph.image = TerminalAppIconResolver.shared.icon(for: pane?.panePresentation.program)
         let hidden = controller.isSidebarHidden
         for view in [activity, theme, add] {
             view.isHidden = !hidden

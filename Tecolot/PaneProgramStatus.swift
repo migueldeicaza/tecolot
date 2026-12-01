@@ -92,6 +92,11 @@ final class PaneProgramStatus {
     private(set) var quiet = false
     private(set) var notified = false
     private(set) var uses7501 = false
+    /// Active OSC 7501 `app=` claim read before Activity `disabledStates` filtering
+    /// and cleared on `dropTransient()` (OSC 133 A / process exit) or pgrp change (§7).
+    private(set) var activeAppClaim: String?
+    @ObservationIgnored private var lastAppClaimSource: (id: String, reportTime: UInt64, app: String)?
+    @ObservationIgnored private var lastAppClaimGroup: Int32?
     @ObservationIgnored private var coalescer = ProgramStatusCoalescer()
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var resetSerial: UInt64 = 0
@@ -100,6 +105,7 @@ final class PaneProgramStatus {
     @ObservationIgnored private let now: () -> TimeInterval
     @ObservationIgnored private let schedules: Bool
     @ObservationIgnored var onChange: (() -> Void)?
+    @ObservationIgnored var onAppClaimChange: ((String?, Int32?) -> Void)?
     let paneID: UUID
     let seen: ProgramActivitySeenStore
 
@@ -124,11 +130,15 @@ final class PaneProgramStatus {
             uses7501 = false
             coalescer = ProgramStatusCoalescer()
             lastFallbackReportTime = nil
+            lastAppClaimSource = nil
+            lastAppClaimGroup = nil
+            setActiveAppClaim(nil, foregroundGroup: nil)
         }
         if snapshot.uses7501 {
             uses7501 = true
         }
         if uses7501 {
+            updateAppClaim(from: snapshot.records, foregroundGroup: snapshot.foregroundGroup)
             submit(snapshot.records)
         } else if let progress = snapshot.progress {
             if snapshot.progressReportTime == 0 {
@@ -138,8 +148,65 @@ final class PaneProgramStatus {
                 receiveProgress(progress, reportTime: snapshot.progressReportTime)
             }
         } else {
+            lastAppClaimSource = nil
+            lastAppClaimGroup = nil
+            setActiveAppClaim(nil, foregroundGroup: nil)
             submit([])
         }
+    }
+
+    /// Selects the highest-priority, most-recent record with non-empty `app=` before
+    /// any Activity `disabledStates` filtering (§7).
+    private func updateAppClaim(from incoming: [WireProgramStatus], foregroundGroup: Int32) {
+        let best = incoming
+            .filter { record in
+                guard let app = record.app else {
+                    return false
+                }
+                return !app.isEmpty
+            }
+            .max { lhs, rhs in
+                if lhs.state.priority != rhs.state.priority {
+                    return lhs.state.priority < rhs.state.priority
+                }
+                return lhs.reportTime < rhs.reportTime
+            }
+        guard let best, let app = best.app else {
+            lastAppClaimSource = nil
+            lastAppClaimGroup = nil
+            setActiveAppClaim(nil, foregroundGroup: nil)
+            return
+        }
+        let group: Int32? = foregroundGroup > 0 ? foregroundGroup : nil
+        let source = (id: best.id, reportTime: best.reportTime, app: app)
+        let isSameSource = lastAppClaimSource.map {
+            $0.id == source.id && $0.reportTime == source.reportTime && $0.app == source.app
+        } ?? false
+        if !isSameSource {
+            lastAppClaimSource = source
+            lastAppClaimGroup = group
+            setActiveAppClaim(app, foregroundGroup: group, forceNotify: true)
+        } else if lastAppClaimGroup != nil, group == nil {
+            // Host `dropTransient()` (e.g. OSC 133 A inside plain ssh on a persistent pane)
+            // cleared `foregroundGroup` while retaining the completion record's badge.
+            lastAppClaimGroup = nil
+            setActiveAppClaim(nil, foregroundGroup: nil)
+        }
+    }
+
+    /// Clears the active icon claim (for example on foreground process-group change)
+    /// without removing completion badges or letting the same record re-claim it.
+    func clearActiveAppClaim() {
+        lastAppClaimGroup = nil
+        setActiveAppClaim(nil, foregroundGroup: nil)
+    }
+
+    private func setActiveAppClaim(_ next: String?, foregroundGroup: Int32?, forceNotify: Bool = false) {
+        guard forceNotify || activeAppClaim != next else {
+            return
+        }
+        activeAppClaim = next
+        onAppClaimChange?(next, foregroundGroup)
     }
     /// Maps legacy progress to a synthetic root until a real OSC 7501 report arrives.
     func receiveProgress(_ progress: WireProgress, reportTime: UInt64? = nil) {
@@ -225,11 +292,14 @@ final class PaneProgramStatus {
         records = next
         onChange?()
     }
-    /// Retains completion reports at shell prompts and process exit.
+    /// Retains completion reports at shell prompts and process exit, while clearing
+    /// the OSC 7501 `app=` icon claim so a finished program does not keep its icon (§7).
     func dropTransient() {
         coalescer.remove {
             !$0.state.isCompletion
         }
+        lastAppClaimGroup = nil
+        setActiveAppClaim(nil, foregroundGroup: nil)
         publish()
         schedule()
     }

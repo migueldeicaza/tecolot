@@ -10,6 +10,7 @@ import Darwin
 import Observation
 import SwiftTerm
 import SwiftUI
+import TecolotProcessInfo
 import TecolotSessionHost
 import TecolotSessionClient
 import TecolotSessionDirectory
@@ -39,7 +40,7 @@ enum TerminalWindowTransparency {
 struct PanePresentation: Equatable {
     var title = "Terminal"
     var directory: String?
-    var executablePath: String?
+    var program: ProgramMatch?
     var hasActivity = false
     var status = TabStatus.none
 }
@@ -138,6 +139,14 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
     /// Stops local foreground-process probes while the pane is quiet. Terminal
     /// output and user input start the probes again.
     @ObservationIgnored var foregroundPollGate = ForegroundPollGate()
+    /// True once at least one local foreground probe has completed for the current
+    /// shell process, so a deleted binary (`path == nil`) settles instead of spinning.
+    @ObservationIgnored var hasProbedForeground = false
+    /// Bounds consecutive retries after raced `nil` foreground probes.
+    @ObservationIgnored var racedProbeRetries = 0
+    @ObservationIgnored private var detectedCandidates: [ProcessFacts] = []
+    @ObservationIgnored private var detectedForegroundGroup: Int32?
+    @ObservationIgnored private var activeAppClaimGroup: Int32?
     /// A restored local pane waits for its saved text and directory before
     /// its shell starts.
     @ObservationIgnored var awaitingRestore = false
@@ -232,6 +241,9 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
         ProgramActivityCenter.shared.start()
         programStatus.onChange = { [weak self] in
             self?.programActivityChanged()
+        }
+        programStatus.onAppClaimChange = { [weak self] app, foregroundGroup in
+            self?.handleAppClaimChange(app, foregroundGroup: foregroundGroup)
         }
     }
 
@@ -419,76 +431,18 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
     /// string (`sh -c`) does not, and what is typed at it goes to the script.
     /// `arguments` starts with the name of the shell.
     nonisolated static func isInteractiveShell(arguments: [String]) -> Bool {
-        // Options whose value is the next argument.
-        let valued: Set<String> = ["-o", "+o", "-O", "+O", "--rcfile", "--init-file", "-C", "--init-command"]
-        var index = 1
-        while index < arguments.count {
-            let argument = arguments[index]
-            if valued.contains(argument) {
-                index += 2
-                continue
-            }
-            if argument == "--" || argument == "-" {
-                // What follows is the script, if anything.
-                return index + 1 >= arguments.count
-            }
-            if argument.hasPrefix("--") {
-                if argument == "--command" || argument.hasPrefix("--command=") {
-                    return false
-                }
-                index += 1
-                continue
-            }
-            if argument.hasPrefix("-") || argument.hasPrefix("+") {
-                // A group of one-letter options: `-lc` runs a command string.
-                if argument.hasPrefix("-"), argument.dropFirst().contains("c") {
-                    return false
-                }
-                index += 1
-                continue
-            }
-            // The first operand is a script.
-            return false
-        }
-        return true
+        ProcArgsParser.isInteractiveShell(arguments: arguments)
     }
 
     /// The arguments a process was started with, its name first.
     nonisolated static func processArguments(of processID: pid_t) -> [String]? {
-        var name: [Int32] = [CTL_KERN, KERN_PROCARGS2, processID]
-        var size = 0
-        guard sysctl(&name, 3, nil, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else {
-            return nil
-        }
-        var buffer = [UInt8](repeating: 0, count: size)
-        guard sysctl(&name, 3, &buffer, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else {
-            return nil
-        }
-        // The count, the path of the executable and its padding, then the arguments.
-        let count = buffer.withUnsafeBytes { Int($0.loadUnaligned(as: Int32.self)) }
-        var position = MemoryLayout<Int32>.size
-        while position < size, buffer[position] != 0 {
-            position += 1
-        }
-        while position < size, buffer[position] == 0 {
-            position += 1
-        }
-        var arguments: [String] = []
-        while arguments.count < count, position < size {
-            var end = position
-            while end < size, buffer[end] != 0 {
-                end += 1
-            }
-            arguments.append(String(decoding: buffer[position..<end], as: UTF8.self))
-            position = end + 1
-        }
-        return arguments.count == count && count > 0 ? arguments : nil
+        ProcArgsParser.processArguments(of: processID)
     }
 
     /// Whether the process is a shell at its prompt, not one running a
     /// script. A process whose arguments cannot be read does not count.
     nonisolated static func isInteractiveShell(processID: pid_t) -> Bool {
-        processArguments(of: processID).map { isInteractiveShell(arguments: $0) } ?? false
+        ProcArgsParser.isInteractiveShell(processID: processID)
     }
 
     /// True when the pane is a local session whose foreground process is an interactive shell in the normal buffer.
@@ -1036,6 +990,7 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
                 (terminal as? AppTerminalView)?.programStatusTracker.processExited()
             }
             foregroundPollGate.reset()
+            clearDetectedProgramFacts()
             programStatus.dropTransient()
             prepareLocalResumeLaunch(record: restart.record, resolvedDirectory: restart.directory)
             didStartProcess = false
@@ -1047,6 +1002,7 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
             (terminal as? AppTerminalView)?.programStatusTracker.processExited()
         }
         foregroundPollGate.reset()
+        clearDetectedProgramFacts()
         programStatus.dropTransient()
         let exitedCleanly = (exitCode ?? 0) == 0
         switch profile.whenShellExits {
@@ -2158,12 +2114,123 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
         }
     }
 
-    func updatePaneExecutablePath(_ path: String?) {
-        guard panePresentation.executablePath != path else {
+    func updateForegroundSelection(_ selection: ForegroundSelection?) {
+        // A nil selection means the probe raced a mid-inspection group change
+        // or failed transiently; keep the previous program identity and app claim.
+        guard let selection else {
             return
         }
-        panePresentation.executablePath = path
-        windowPresentation.executablePath = path
+        hasProbedForeground = true
+        let newGroup = selection.group
+        reconcileAppClaim(withGroup: newGroup, isPersistent: false)
+        detectedForegroundGroup = newGroup
+        detectedCandidates = selection.candidates
+        recomputeProgramMatch()
+    }
+
+    func updateRemoteSessionInfo(_ info: SessionInfoMessage) {
+        let newGroup = info.foreground?.pid
+        reconcileAppClaim(withGroup: newGroup, isPersistent: true)
+        detectedForegroundGroup = newGroup
+        if !info.candidates.isEmpty {
+            detectedCandidates = info.candidates
+        } else if let foreground = info.foreground {
+            let path = foreground.path.isEmpty ? nil : foreground.path
+            let name = foreground.name.isEmpty
+                ? (path.map { ($0 as NSString).lastPathComponent } ?? "")
+                : foreground.name
+            detectedCandidates = name.isEmpty && path == nil
+                ? []
+                : [ProcessFacts(pid: foreground.pid, name: name, path: path)]
+        } else {
+            detectedCandidates = []
+        }
+        recomputeProgramMatch()
+    }
+
+    /// Clears OS process-derived facts (for example when "Track running programs" is turned off
+    /// or the shell restarts) while preserving any active OSC 7501 `app=` claim (§7).
+    func clearDetectedProgramFacts() {
+        hasProbedForeground = false
+        racedProbeRetries = 0
+        detectedForegroundGroup = nil
+        detectedCandidates = []
+        recomputeProgramMatch()
+    }
+
+    /// Convenience updater for tests and legacy callers supplying a single executable path.
+    func updatePaneExecutablePath(_ path: String?) {
+        if let path, !path.isEmpty {
+            let name = (path as NSString).lastPathComponent
+            detectedCandidates = [ProcessFacts(name: name, path: path)]
+        } else {
+            detectedCandidates = []
+        }
+        recomputeProgramMatch()
+    }
+
+    private func handleAppClaimChange(_ app: String?, foregroundGroup: Int32?) {
+        if app != nil {
+            if let foregroundGroup, foregroundGroup > 0 {
+                // Exact live foreground group captured by the helper when the report arrived.
+                activeAppClaimGroup = foregroundGroup
+            } else if !isPersistent && persistentShellPID == 0 {
+                if let process = terminal?.process, process.running {
+                    activeAppClaimGroup = DarwinProcessSystemAccess().foregroundProcessGroup(for: process.childfd)
+                        ?? detectedForegroundGroup
+                } else {
+                    activeAppClaimGroup = detectedForegroundGroup
+                }
+            } else {
+                // Fallback for older helpers that do not send `foregroundGroup` on ProgramStatusMessage.
+                if let group = detectedForegroundGroup, group != persistentShellPID {
+                    activeAppClaimGroup = group
+                } else {
+                    activeAppClaimGroup = nil
+                }
+            }
+        } else {
+            activeAppClaimGroup = nil
+        }
+        recomputeProgramMatch()
+    }
+
+    private func reconcileAppClaim(withGroup newGroup: Int32?, isPersistent: Bool) {
+        guard programStatus.activeAppClaim != nil else {
+            return
+        }
+        if let claimedGroup = activeAppClaimGroup {
+            if newGroup != claimedGroup {
+                activeAppClaimGroup = nil
+                programStatus.clearActiveAppClaim()
+            }
+        } else if let newGroup {
+            if isPersistent, persistentShellPID > 0, newGroup == persistentShellPID {
+                activeAppClaimGroup = nil
+                programStatus.clearActiveAppClaim()
+            } else {
+                activeAppClaimGroup = newGroup
+            }
+        }
+    }
+
+    private func recomputeProgramMatch() {
+        let appClaim = programStatus.activeAppClaim
+        let match: ProgramMatch?
+        if appClaim == nil, detectedCandidates.isEmpty {
+            match = nil
+        } else {
+            match = ProgramGlyphCatalog.matcher.match(
+                appClaim: appClaim,
+                candidates: detectedCandidates,
+                isLocal: remoteDestination == nil
+            )
+        }
+        guard panePresentation.program != match || windowPresentation.program != match else {
+            return
+        }
+        panePresentation.program = match
+        windowPresentation.program = match
     }
 
     private func updateLogging() {
@@ -3016,7 +3083,7 @@ extension TerminalSessionController {
             // Older helpers, and the first report of an attach, still come
             // when "Track running programs" is off.
             if remoteInfoMode != .off {
-                updatePaneExecutablePath(info.foreground?.path)
+                updateRemoteSessionInfo(info)
             }
         case .programStatus(let snapshot):
             if let previous = remoteOutputSerial, previous != snapshot.outputSerial {

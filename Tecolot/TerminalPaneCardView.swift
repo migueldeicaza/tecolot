@@ -1,4 +1,5 @@
 import AppKit
+import TecolotProcessInfo
 import Observation
 import SwiftTerm
 
@@ -264,10 +265,9 @@ final class TerminalPaneCardView: NSView {
         setAccessibilityValue(status.accessibilityValue)
         header.setAccessibilityLabel(presentation.title + " pane header")
         header.setAccessibilityValue(status.accessibilityValue)
-        let iconSource = presentation.status.app ?? presentation.executablePath
-        icon.image = TerminalAppIconResolver.shared.icon(forExecutablePath: iconSource)
+        icon.image = TerminalAppIconResolver.shared.icon(for: presentation.program)
         icon.contentTintColor = foreground
-        icon.toolTip = TerminalAppIconResolver.identity(forExecutablePath: iconSource) ?? "Terminal"
+        icon.toolTip = presentation.program?.display ?? "Terminal"
         icon.setAccessibilityLabel(icon.toolTip ?? "Terminal")
         setAccessibilityLabel(presentation.title)
         let zoomed = state.zoomed

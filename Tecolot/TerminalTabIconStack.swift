@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import TecolotProcessInfo
 
 /// Draws a pane fan or vertical deck in focus order, with the front card last.
 @MainActor
@@ -34,22 +35,24 @@ enum TerminalTabIconStack {
             liveIDs: panes.map(\.id),
             limit: vertical ? min(3, preferences.iconCount) : preferences.iconCount
         )
-        let paths = ids.compactMap { id in
+        let programs = ids.compactMap { id in
             panes.first {
                 $0.id == id
             }
         }.map {
-            $0.programStatus.tabStatus.app ?? $0.panePresentation.executablePath
+            $0.panePresentation.program
         }
-        let entries = paths.map {
-            ProgramGlyphCatalog.entry(forExecutablePath: $0)
+        let entries = programs.map {
+            ProgramGlyphCatalog.entry(for: $0)
         }
         let dark = appearance?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let colored = entries.indices.map {
             preferences.colorsTile(selected: selected, index: $0)
         }
-        let identities = zip(entries, paths).map { entry, path in
-            entry.id == ProgramGlyphCatalog.terminal.id ? "terminal:\(path ?? "")" : entry.id
+        let identities = programs.map { program -> String in
+            let id = program?.id ?? ProgramGlyphCatalog.terminal.id
+            let bundlePath = TerminalAppIconResolver.shared.enclosingAppBundlePath(for: program?.localPath) ?? ""
+            return bundlePath.isEmpty ? id : "\(id):\(bundlePath)"
         }
         let effectiveScale = max(1, scale.rounded(.up))
         let pie = showsProgress
@@ -57,10 +60,8 @@ enum TerminalTabIconStack {
         if let image = cache.object(forKey: key) {
             return image
         }
-        let resolvedGlyphs: [TerminalAppIconResolver.TabGlyph] = zip(entries, paths).map { entry, path in
-            entry.id == ProgramGlyphCatalog.terminal.id
-                ? TerminalAppIconResolver.shared.resolvedTabIcon(forExecutablePath: path)
-                : TerminalAppIconResolver.shared.resolvedTabGlyph(for: entry.id)
+        let resolvedGlyphs: [TerminalAppIconResolver.TabGlyph] = programs.map { program in
+            TerminalAppIconResolver.shared.resolvedTabIcon(for: program)
         }
         let size = NSSize(
             width: entries.isEmpty ? 0 : (vertical ? 24 : 24 + CGFloat(entries.count - 1) * 6),

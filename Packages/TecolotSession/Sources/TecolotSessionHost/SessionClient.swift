@@ -128,6 +128,7 @@ struct ProgramStatusDeliveryKey: Equatable {
     let uses7501: Bool
     let reset: UInt64
     let progressState: UInt8?
+    let foregroundGroup: Int32
     init(_ status: ProgramStatusMessage) {
         records = status.records.map {
             Record(id: $0.id, state: $0.state, kind: $0.kind, app: $0.app, title: $0.title, message: $0.message)
@@ -135,5 +136,6 @@ struct ProgramStatusDeliveryKey: Equatable {
         uses7501 = status.uses7501
         reset = status.resetSerial
         progressState = status.progress?.state
+        foregroundGroup = status.foregroundGroup
     }
 }

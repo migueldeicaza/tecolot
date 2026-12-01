@@ -19,6 +19,7 @@
 import Foundation
 import Synchronization
 import SwiftTerm
+import TecolotProcessInfo
 import TecolotTransport
 import TecolotWire
 import TecolotSessionDirectory
@@ -162,8 +163,18 @@ public final class SessionHost: @unchecked Sendable {
     private var pollGate = ForegroundPollGate()
     private var seenInfoFeed: UInt64 = 0
     private var wasInfoReportingEnabled = false
+    private var hadLiveInfoClient = false
+    #if canImport(Darwin)
+    private var jobSelector = ForegroundJobSelector()
+    private var lastForegroundIdentity: (pid: Int32, startTime: UInt64)?
+    private var lastLiveCandidates: [ProcessFacts] = []
+    private var racedProbeRetries = 0
+    #endif
+    private var backgroundChildWatcher: ProcessExitWatcher?
+    private var watchedBackgroundChildPID: Int32 = 0
+    private var exitedBackgroundChildPIDs: Set<Int32> = []
     /// Fallback interval (seconds) when the shell is foreground with a
-    /// background child. Overridable by tests.
+    /// background child (used only if OS exit watching is unavailable). Overridable by tests.
     var infoFallbackSeconds = 5
     private var pendingPastes: [UInt64: String] = [:]
     private var nextPasteToken: UInt64 = 1
@@ -1872,22 +1883,127 @@ public final class SessionHost: @unchecked Sendable {
         timer.resume()
     }
 
+    private var hasLiveInfoClient: Bool {
+        attachedClients.contains { $0.infoMode == .live }
+    }
+
+    private func cancelBackgroundChildWatch(resetExited: Bool = false) {
+        backgroundChildWatcher?.cancel()
+        backgroundChildWatcher = nil
+        watchedBackgroundChildPID = 0
+        if resetExited {
+            exitedBackgroundChildPIDs.removeAll()
+        }
+    }
+
+    /// Watches one live, non-zombie child of the foreground shell with `EVFILT_PROC`
+    /// `NOTE_EXIT` so quiet sessions with background jobs (`sleep 3600 &`) use 0 timer
+    /// wakeups (§10). Never re-watches an unreaped zombie or a PID whose exit handler
+    /// already fired — falls back to `infoFallbackSeconds` until the parent reaps it.
+    private func updateBackgroundChildWatch(
+        shellPID: Int32,
+        hasBackgroundChildren: Bool,
+        childPIDs: [Int32]
+    ) -> Bool {
+        guard hasBackgroundChildren else {
+            cancelBackgroundChildWatch(resetExited: true)
+            return false
+        }
+        #if canImport(Darwin)
+        exitedBackgroundChildPIDs = exitedBackgroundChildPIDs.intersection(childPIDs)
+        let system = DarwinProcessSystemAccess()
+        guard let childPID = childPIDs.first(where: { pid in
+            guard !exitedBackgroundChildPIDs.contains(pid) else {
+                return false
+            }
+            guard let info = system.bsdInfo(of: pid), !info.isZombie else {
+                exitedBackgroundChildPIDs.insert(pid)
+                return false
+            }
+            return true
+        }) else {
+            cancelBackgroundChildWatch(resetExited: false)
+            return true
+        }
+        if watchedBackgroundChildPID == childPID, backgroundChildWatcher != nil {
+            return false
+        }
+        cancelBackgroundChildWatch(resetExited: false)
+        guard let watcher = ProcessExitWatcher(pid: childPID, queue: queue, onExit: { [weak self] in
+            guard let self, self.exitStatus == nil else {
+                return
+            }
+            self.exitedBackgroundChildPIDs.insert(childPID)
+            self.cancelBackgroundChildWatch(resetExited: false)
+            guard self.infoInterval != nil else {
+                return
+            }
+            self.pollGate.requestImmediateProbe()
+            self.updateInfoTimer()
+        }) else {
+            return true
+        }
+        backgroundChildWatcher = watcher
+        watchedBackgroundChildPID = childPID
+        // Guard against the child exiting or becoming a zombie right as we attached.
+        let currentChildren = system.childProcessIDs(of: shellPID)
+        if !currentChildren.contains(childPID) {
+            cancelBackgroundChildWatch(resetExited: false)
+            queue.async { [weak self] in
+                guard let self, self.exitStatus == nil, self.infoInterval != nil else {
+                    return
+                }
+                self.pollGate.requestImmediateProbe()
+                self.updateInfoTimer()
+            }
+            return false
+        }
+        if system.bsdInfo(of: childPID)?.isZombie == true {
+            exitedBackgroundChildPIDs.insert(childPID)
+            cancelBackgroundChildWatch(resetExited: false)
+            return true
+        }
+        return false
+        #else
+        return true
+        #endif
+    }
+
     /// Starts, reschedules, or cancels the foreground-process probe timer.
     private func updateInfoTimer() {
         dispatchPrecondition(condition: .onQueue(queue))
         guard exitStatus == nil, let interval = infoInterval else {
             cancelInfoTimer()
+            cancelBackgroundChildWatch(resetExited: true)
+            if exitStatus != nil {
+                #if canImport(Darwin)
+                lastForegroundIdentity = nil
+                lastLiveCandidates = []
+                racedProbeRetries = 0
+                #endif
+            }
             if infoInterval == nil {
                 wasInfoReportingEnabled = false
+                hadLiveInfoClient = false
+                #if canImport(Darwin)
+                racedProbeRetries = 0
+                #endif
             }
             return
         }
         guard started else {
             return
         }
+        let isLive = hasLiveInfoClient
         if !wasInfoReportingEnabled {
             wasInfoReportingEnabled = true
+            hadLiveInfoClient = isLive
             pollGate.requestImmediateProbe()
+        } else if isLive, !hadLiveInfoClient {
+            hadLiveInfoClient = true
+            pollGate.requestImmediateProbe()
+        } else if !isLive {
+            hadLiveInfoClient = false
         }
         switch pollGate.schedule {
         case .idle:
@@ -1905,25 +2021,101 @@ public final class SessionHost: @unchecked Sendable {
     /// The number of foreground-process polls, for tests. Session queue only.
     private(set) var infoProbes = 0
 
+    /// True when the session currently holds an active background-child exit watch (for tests).
+    var hasActiveBackgroundChildWatch: Bool {
+        backgroundChildWatcher != nil
+    }
+
+    /// True when the session currently holds an active info poll timer (for tests).
+    var hasActiveInfoTimer: Bool {
+        infoTimer != nil
+    }
+
     private func publishSessionInfo() {
         dispatchPrecondition(condition: .onQueue(queue))
         infoProbes += 1
         let token = pollGate.beginProbe()
         let pid = process.shellPid
-        let info = SessionInfoMessage(
-            shellPID: pid,
-            shellName: (launch.executable as NSString).lastPathComponent,
-            foreground: ProcessInspector.foreground(ptyDescriptor: process.childfd),
-            hasChildren: ProcessInspector.hasChildren(pid)
-        )
-        // A background child of a foreground shell can exit with no PTY
-        // output. A pending exec past the active limit also uses `.fallback`.
-        let hasBackgroundChildren = pid > 0 && info.foreground?.pid == pid && info.hasChildren
-        // Check only the group leader. `SessionInfoMessage.foreground` shows
-        // only the leader, so an exec in a later pipeline stage does not
-        // change the session info.
+        let isLive = hasLiveInfoClient
+
+        #if canImport(Darwin)
+        let childPIDs = pid > 0 ? DarwinProcessSystemAccess().childProcessIDs(of: pid) : []
+        let hasChildren = !childPIDs.isEmpty
+        #else
+        let childPIDs: [Int32] = []
+        let hasChildren = ProcessInspector.hasChildren(pid)
+        #endif
+
+        let foreground: WireProcess?
+        let candidates: [ProcessFacts]
         var pendingExec = false
-        if let foreground = info.foreground, foreground.pid != pid {
+        var racedProbe = false
+
+        #if canImport(Darwin)
+        let system = DarwinProcessSystemAccess()
+        if isLive {
+            if let selection = jobSelector.select(descriptor: process.childfd, shellPID: pid) {
+                racedProbeRetries = 0
+                if let leader = selection.leader {
+                    foreground = WireProcess(pid: leader.pid, name: leader.name, path: leader.path ?? "")
+                    lastForegroundIdentity = (leader.pid, leader.startTime)
+                } else {
+                    foreground = ProcessInspector.foreground(ptyDescriptor: process.childfd)
+                    if let fg = foreground, let bsd = system.bsdInfo(of: fg.pid) {
+                        lastForegroundIdentity = (fg.pid, bsd.startTime)
+                    } else {
+                        lastForegroundIdentity = nil
+                    }
+                }
+                candidates = Array(selection.candidates.prefix(ProcessFacts.maxCandidates))
+                    .map { $0.boundedForWire() }
+                lastLiveCandidates = candidates
+                pendingExec = selection.hasPendingExec
+            } else {
+                // Raced mid-inspection: keep previous foreground/candidates and schedule a bounded retry.
+                racedProbe = true
+                foreground = lastSessionInfo?.foreground
+                candidates = lastSessionInfo?.candidates ?? []
+                pendingExec = false
+            }
+        } else {
+            foreground = ProcessInspector.foreground(ptyDescriptor: process.childfd)
+            // Keep previously detected `.live` candidates while the foreground leader
+            // `(pid, startTime)` is unchanged, avoiding downgrading interpreter/wrapped
+            // programs in `.background` mode without running `KERN_PROCARGS2`.
+            if
+                let fg = foreground,
+                let prev = lastForegroundIdentity,
+                prev.pid == fg.pid,
+                let bsd = system.bsdInfo(of: fg.pid),
+                bsd.startTime == prev.startTime {
+                candidates = lastLiveCandidates
+            } else {
+                lastForegroundIdentity = nil
+                lastLiveCandidates = []
+                candidates = []
+            }
+            if let foreground, foreground.pid != pid {
+                let shellPath = ProcessInspector.executablePath(pid)
+                let pathsMatch = shellPath != nil && foreground.path == shellPath
+                let leaderDidExec = pathsMatch ? ProcessInspector.didExec(foreground.pid) : nil
+                let checkChild = pathsMatch && leaderDidExec != true
+                pendingExec = ForegroundPollGate.isPendingExec(
+                    shellPID: pid,
+                    shellPath: shellPath,
+                    shellName: checkChild ? ProcessInspector.processName(pid) : nil,
+                    leaderPID: foreground.pid,
+                    leaderPath: foreground.path,
+                    leaderName: foreground.name,
+                    leaderHasChildren: checkChild && ProcessInspector.hasChildren(foreground.pid),
+                    leaderDidExec: leaderDidExec
+                )
+            }
+        }
+        #else
+        foreground = ProcessInspector.foreground(ptyDescriptor: process.childfd)
+        candidates = []
+        if let foreground, foreground.pid != pid {
             let shellPath = ProcessInspector.executablePath(pid)
             let pathsMatch = shellPath != nil && foreground.path == shellPath
             let leaderDidExec = pathsMatch ? ProcessInspector.didExec(foreground.pid) : nil
@@ -1939,7 +2131,28 @@ public final class SessionHost: @unchecked Sendable {
                 leaderDidExec: leaderDidExec
             )
         }
-        pollGate.record(token, hasBackgroundChildren: hasBackgroundChildren, pendingExec: pendingExec)
+        #endif
+
+        let info = SessionInfoMessage(
+            shellPID: pid,
+            shellName: (launch.executable as NSString).lastPathComponent,
+            foreground: foreground,
+            hasChildren: hasChildren,
+            candidates: candidates
+        )
+        let hasBackgroundChildren = pid > 0 && info.foreground?.pid == pid && info.hasChildren
+        let needsBackgroundFallback = updateBackgroundChildWatch(
+            shellPID: pid,
+            hasBackgroundChildren: hasBackgroundChildren,
+            childPIDs: childPIDs
+        )
+        pollGate.record(token, hasBackgroundChildren: needsBackgroundFallback, pendingExec: pendingExec)
+        #if canImport(Darwin)
+        if racedProbe, racedProbeRetries < 2 {
+            racedProbeRetries += 1
+            pollGate.noteActivity()
+        }
+        #endif
         if info != lastSessionInfo {
             lastSessionInfo = info
             for client in attachedClients where client.infoMode != .off {
@@ -1965,12 +2178,32 @@ public final class SessionHost: @unchecked Sendable {
     /// The current session information (computed now). For tests and `list`.
     public func currentInfo() -> SessionInfoMessage {
         let pid = process.shellPid
+        #if canImport(Darwin)
+        var selector = ForegroundJobSelector()
+        let selection = selector.select(descriptor: process.childfd, shellPID: pid)
+        let foreground: WireProcess?
+        if let leader = selection?.leader {
+            foreground = WireProcess(pid: leader.pid, name: leader.name, path: leader.path ?? "")
+        } else {
+            foreground = ProcessInspector.foreground(ptyDescriptor: process.childfd)
+        }
+        let candidates = Array((selection?.candidates ?? []).prefix(ProcessFacts.maxCandidates))
+            .map { $0.boundedForWire() }
+        return SessionInfoMessage(
+            shellPID: pid,
+            shellName: (launch.executable as NSString).lastPathComponent,
+            foreground: foreground,
+            hasChildren: ProcessInspector.hasChildren(pid),
+            candidates: candidates
+        )
+        #else
         return SessionInfoMessage(
             shellPID: pid,
             shellName: (launch.executable as NSString).lastPathComponent,
             foreground: ProcessInspector.foreground(ptyDescriptor: process.childfd),
             hasChildren: ProcessInspector.hasChildren(pid)
         )
+        #endif
     }
 }
 
@@ -2010,7 +2243,13 @@ extension SessionHost: TerminalDelegate {
 
     /// Reconciles native program records for both foreground and status-only clients.
     public func programStatusChanged(source: Terminal, records: [TerminalProgramStatus]) {
-        programStatus.receive(records)
+        let pgrp: Int32
+        #if canImport(Darwin)
+        pgrp = DarwinProcessSystemAccess().foregroundProcessGroup(for: process.childfd) ?? 0
+        #else
+        pgrp = 0
+        #endif
+        programStatus.receive(records, foregroundGroup: pgrp)
         programStatusDidChange()
     }
 

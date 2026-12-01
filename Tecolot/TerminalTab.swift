@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import TecolotProcessInfo
 
 /// A tab keeps its pane host alive while its group is in the background.
 @Observable
@@ -129,11 +130,11 @@ final class TerminalTab: Identifiable {
         guard prefersGeneratedTitle else {
             return (pane.title, nil)
         }
-        let entry = ProgramGlyphCatalog.entry(forExecutablePath: status.app ?? pane.executablePath)
+        let primary = pane.program?.label ?? "Terminal"
         let directory = pane.directory.map {
             ($0 as NSString).abbreviatingWithTildeInPath
         }
-        return (entry.displayName, directory)
+        return (primary, directory)
     }
 
     var hostView: TerminalPaneHostView {

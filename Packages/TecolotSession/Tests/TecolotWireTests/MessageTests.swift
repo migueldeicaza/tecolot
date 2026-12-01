@@ -248,6 +248,34 @@ struct MessageTests {
             foreground: WireProcess(pid: 456, name: "vim", path: "/usr/bin/vim"),
             hasChildren: true
         ),
+        SessionInfoMessage(
+            shellPID: 123,
+            shellName: "zsh",
+            foreground: WireProcess(pid: 456, name: "node", path: "/opt/homebrew/bin/node"),
+            hasChildren: true,
+            candidates: [
+                ProcessFacts(
+                    pid: 456,
+                    startTime: 1_700_000_000_000_123,
+                    name: "node",
+                    path: "/opt/homebrew/Cellar/node/25.2.1/bin/node",
+                    invokedPath: "/opt/homebrew/bin/node",
+                    argv0: "node",
+                    script: "/opt/homebrew/lib/node_modules/@google/gemini-cli/dist/index.js",
+                    pythonModule: nil
+                ),
+                ProcessFacts(
+                    pid: 457,
+                    startTime: 1_700_000_000_000_456,
+                    name: "python3.12",
+                    path: "/opt/bin/python3.12",
+                    invokedPath: nil,
+                    argv0: "python3",
+                    script: nil,
+                    pythonModule: "aider"
+                ),
+            ]
+        ),
         ErrorMessage(code: .unsupported, failedKind: .getText, message: "no"),
     ]
 
@@ -460,6 +488,106 @@ struct MessageTests {
         #expect(row.version == WireHash.hash64(row.payload))
         let (_, cells) = try RowDecoder.decodeCells(row.payload)
         #expect(cells.prefix(3).map(\.content) == [.ascii(0x72), .ascii(0x6f), .ascii(0x77)])
+    }
+
+    @Test func sessionInfoCandidatesCompatibilityAndBounds() throws {
+        // Older helper (no trailing bytes): decodes with empty candidates.
+        var oldWriter = WireWriter()
+        oldWriter.svarint(123)
+        oldWriter.string("zsh")
+        oldWriter.bool(true)
+        oldWriter.svarint(456)
+        oldWriter.string("vim")
+        oldWriter.string("/usr/bin/vim")
+        oldWriter.bool(false)
+        var oldReader = WireReader(oldWriter.bytes)
+        let fromOld = try SessionInfoMessage(from: &oldReader)
+        #expect(fromOld.shellPID == 123)
+        #expect(fromOld.foreground == WireProcess(pid: 456, name: "vim", path: "/usr/bin/vim"))
+        #expect(fromOld.candidates.isEmpty)
+
+        // Older app ignoring trailing bytes: prefix through hasChildren matches.
+        let withCandidates = SessionInfoMessage(
+            shellPID: 123,
+            shellName: "zsh",
+            foreground: WireProcess(pid: 456, name: "vim", path: "/usr/bin/vim"),
+            hasChildren: false,
+            candidates: [
+                ProcessFacts(pid: 456, startTime: 99, name: "vim", path: "/usr/bin/vim", argv0: "vim")
+            ]
+        )
+        var newWriter = WireWriter()
+        withCandidates.encode(to: &newWriter)
+        #expect(newWriter.bytes.starts(with: oldWriter.bytes))
+        #expect(newWriter.bytes.count > oldWriter.bytes.count)
+
+        // Truncated trailing candidate bytes fail cleanly.
+        for cut in (oldWriter.bytes.count + 1) ..< newWriter.bytes.count {
+            var reader = WireReader(Array(newWriter.bytes.prefix(cut)))
+            #expect(throws: WireError.self) {
+                _ = try SessionInfoMessage(from: &reader)
+            }
+        }
+
+        // Oversized strings bounded before encode round-trip cleanly.
+        let multiByte = String(repeating: "é", count: 200) // 400 UTF-8 bytes
+        let oversizedPath = "/" + String(repeating: "a", count: 5000)
+        let bounded = ProcessFacts(
+            pid: 77,
+            startTime: 5,
+            name: multiByte,
+            path: oversizedPath,
+            invokedPath: oversizedPath,
+            argv0: multiByte,
+            script: oversizedPath,
+            pythonModule: multiByte
+        ).boundedForWire()
+        #expect(bounded.name.utf8.count <= ProcessFacts.maxShortStringBytes)
+        #expect(bounded.name.utf8.count == 256) // 128 x 2-byte scalar
+        #expect(bounded.argv0?.utf8.count == 256)
+        #expect(bounded.pythonModule?.utf8.count == 256)
+        #expect(bounded.path == nil)
+        #expect(bounded.invokedPath == nil)
+        #expect(bounded.script == nil)
+
+        let msg = SessionInfoMessage(
+            shellPID: 10,
+            shellName: "zsh",
+            foreground: nil,
+            hasChildren: false,
+            candidates: [bounded]
+        )
+        try roundTripAny(msg)
+
+        // Raw unbounded strings exceeding limits fail decode with lengthTooLarge.
+        let unbounded = SessionInfoMessage(
+            shellPID: 10,
+            shellName: "zsh",
+            foreground: nil,
+            hasChildren: false,
+            candidates: [ProcessFacts(pid: 77, startTime: 5, name: String(repeating: "x", count: 300))]
+        )
+        var rawWriter = WireWriter()
+        unbounded.encode(to: &rawWriter)
+        var rawReader = WireReader(rawWriter.bytes)
+        #expect(throws: WireError.lengthTooLarge(300)) {
+            _ = try SessionInfoMessage(from: &rawReader)
+        }
+
+        // ProgramStatusMessage.foregroundGroup round-trips and defaults to 0 when omitted.
+        let withGroup = ProgramStatusMessage(
+            records: [WireProgramStatus(state: .working, app: "claude-code", reportTime: 7)],
+            foregroundGroup: 4321
+        )
+        try roundTripAny(withGroup)
+        let withoutGroup = ProgramStatusMessage(
+            records: [WireProgramStatus(state: .working, app: "claude-code", reportTime: 7)]
+        )
+        var oldStatusWriter = WireWriter()
+        withoutGroup.encode(to: &oldStatusWriter)
+        var oldStatusReader = WireReader(oldStatusWriter.bytes)
+        let decodedOldStatus = try ProgramStatusMessage(from: &oldStatusReader)
+        #expect(decodedOldStatus.foregroundGroup == 0)
     }
 }
 
