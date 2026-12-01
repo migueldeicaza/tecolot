@@ -317,8 +317,8 @@ final class CommandPaletteCatalog {
                 section: nil,
                 style: .standard(title: "Go to Directory…", accessory: chevronAccessory(.goToDirectory)),
                 keywords: ["cd", "folder", "path", "open directory"]
-            ) { [weak activePane] in
-                .push(.directoryPicker(initialPath: activePane?.currentWorkingDirectory))
+            ) {
+                .push(.directoryPicker(initialPath: nil))
             })
         }
 
@@ -328,7 +328,7 @@ final class CommandPaletteCatalog {
             style: .standard(title: "New Window", accessory: shortcutAccessory(.newWindow)),
             keywords: ["open", "create"]
         ) {
-            WindowOpener.openWindow(spec: LaunchSpec())
+            WindowOpener.openWindow(spec: WindowOpener.inheritedWindowSpec())
             return .dismiss(restoreFocus: false)
         })
 
@@ -338,7 +338,7 @@ final class CommandPaletteCatalog {
             style: .standard(title: "New Persistent Window", accessory: shortcutAccessory(.newPersistentWindow)),
             keywords: ["session", "helper"]
         ) {
-            var spec = LaunchSpec()
+            var spec = WindowOpener.inheritedWindowSpec()
             spec.persistent = true
             WindowOpener.openWindow(spec: spec)
             return .dismiss(restoreFocus: false)
@@ -1714,7 +1714,7 @@ final class CommandPaletteCatalog {
                     WindowOpener.openTab(spec: spec, targetWindow: owner?.window)
                     return .dismiss(restoreFocus: false)
                 case .newWindow:
-                    WindowOpener.openWindow(spec: LaunchSpec(profileID: profile.id))
+                    WindowOpener.openWindow(spec: WindowOpener.inheritedWindowSpec(profileID: profile.id))
                     return .dismiss(restoreFocus: false)
                 }
             }

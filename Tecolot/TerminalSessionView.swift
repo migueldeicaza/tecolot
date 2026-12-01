@@ -268,12 +268,14 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
 
     /// Resolves launch parameters once, before building the pane's view.
     @MainActor
-    func resolveLaunchIfNeeded(spec: LaunchSpec = LaunchSpec()) {
+    func resolveLaunchIfNeeded(spec: LaunchSpec = LaunchSpec(), profile overrideProfile: TerminalProfile? = nil) {
         guard !didResolveLaunch else {
             return
         }
         didResolveLaunch = true
-        if
+        if let overrideProfile {
+            profile = overrideProfile
+        } else if
             let profileID = spec.profileID,
             let storedProfile = AppModel.shared.profiles.profile(withID: profileID) {
             profile = storedProfile
@@ -361,7 +363,7 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
         profile = source.profile
         themeOverride = source.themeOverride
         remoteDestination = source.remoteDestination
-        launchDirectory = source.currentWorkingDirectory
+        launchDirectory = source.resolvedWorkingDirectory()
         wantsPersistentSession = source.isPersistent
     }
 
@@ -402,6 +404,101 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
     /// report from another host (the shell runs `ssh`) does not change it.
     var currentWorkingDirectory: String? {
         directoryTracker.restore?.path
+    }
+
+    /// Returns the working directory for a new pane, tab, window, or directory picker.
+    ///
+    /// Remote panes use the last OSC 7 report or the launch directory. Local
+    /// panes read the foreground process group when an interactive shell runs
+    /// there, so shells without OSC 7 and exited programs do not keep a stale
+    /// path. On local persistent panes, the shell PID is authoritative when it
+    /// is an interactive shell with no child processes. When OSC 7 matches
+    /// that directory through a symlink, this returns the OSC 7 path. When a
+    /// non-shell program runs, or a persistent shell has children, OSC 7 takes
+    /// precedence.
+    @MainActor
+    func resolvedWorkingDirectory(
+        processInspector: any TerminalProcessInspecting = SystemTerminalProcessInspector()
+    ) -> String? {
+        let reported = currentWorkingDirectory
+        let fallback = reported ?? launchDirectory ?? directoryTracker.launch
+        guard remoteDestination == nil else {
+            return fallback
+        }
+        if let persistentView {
+            if persistentView.session.state.exitStatus == nil,
+               persistentShellPID > 0,
+               !processInspector.hasChildren(persistentShellPID),
+               Self.isInteractiveShellLeader(persistentShellPID, using: processInspector),
+               let live = processInspector.workingDirectory(for: persistentShellPID) {
+                return preferOSC7Symlink(reported, over: live)
+            }
+            if let reported {
+                return reported
+            }
+            return liveLocalWorkingDirectory(interactiveShellOnly: true, using: processInspector)
+                ?? liveShellWorkingDirectory(using: processInspector)
+                ?? fallback
+        }
+        if let live = liveLocalWorkingDirectory(interactiveShellOnly: true, using: processInspector) {
+            return preferOSC7Symlink(reported, over: live)
+        }
+        if let reported {
+            return reported
+        }
+        return liveShellWorkingDirectory(using: processInspector) ?? fallback
+    }
+
+    @MainActor
+    private func preferOSC7Symlink(_ reported: String?, over live: String) -> String {
+        if let reported, Self.refersToSameDirectory(reported, as: live) {
+            return reported
+        }
+        return live
+    }
+
+    @MainActor
+    private func liveShellWorkingDirectory(using inspector: any TerminalProcessInspecting) -> String? {
+        if let persistentView {
+            guard persistentView.session.state.exitStatus == nil, persistentShellPID > 0 else {
+                return nil
+            }
+            return inspector.workingDirectory(for: persistentShellPID)
+        }
+        if let process = terminal?.process, process.running, process.shellPid > 0 {
+            return inspector.workingDirectory(for: process.shellPid)
+        }
+        return nil
+    }
+
+    nonisolated static func isInteractiveShellLeader(
+        _ processID: pid_t,
+        using inspector: any TerminalProcessInspecting
+    ) -> Bool {
+        guard
+            processID > 0,
+            let path = inspector.executablePath(for: processID),
+            isShellExecutable(path),
+            let arguments = inspector.processArguments(for: processID) else {
+            return false
+        }
+        return isInteractiveShell(arguments: arguments)
+    }
+
+    nonisolated static func refersToSameDirectory(
+        _ reported: String,
+        as live: String,
+        resolveSymlinks: (String) -> String = { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
+    ) -> Bool {
+        if reported == live {
+            return true
+        }
+        let normalizedReported = URL(fileURLWithPath: reported).standardizedFileURL.path
+        let normalizedLive = URL(fileURLWithPath: live).standardizedFileURL.path
+        if normalizedReported == normalizedLive {
+            return true
+        }
+        return resolveSymlinks(normalizedReported) == resolveSymlinks(normalizedLive)
     }
 
     /// The last directory report from any host, for the title.
@@ -1219,7 +1316,7 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
         guard canInsertPath else {
             return nil
         }
-        let workingDir = InsertPathEngine.normalizeDirectory(liveLocalWorkingDirectory() ?? currentWorkingDirectory)
+        let workingDir = InsertPathEngine.normalizeDirectory(insertPathWorkingDirectory())
         let token: InsertPathCursorToken
         let cursorRect: NSRect
 
@@ -1244,34 +1341,66 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
         )
     }
 
-    /// Queries the live working directory of the foreground or shell process on this Mac so shells
-    /// without OSC 7 prompt integration still reflect `cd` immediately.
+    /// Returns the working directory for Insert Path.
+    ///
+    /// Insert Path works inside any live local program, so it reads the
+    /// foreground process directory first. When OSC 7 matches that directory
+    /// through a symlink, this returns the OSC 7 path.
     @MainActor
-    private func liveLocalWorkingDirectory() -> String? {
+    func insertPathWorkingDirectory(
+        processInspector: any TerminalProcessInspecting = SystemTerminalProcessInspector()
+    ) -> String? {
+        let reported = currentWorkingDirectory
+        let fallback = reported ?? launchDirectory ?? directoryTracker.launch
+        guard remoteDestination == nil else {
+            return fallback
+        }
+        if let live = liveLocalWorkingDirectory(interactiveShellOnly: false, using: processInspector) {
+            return preferOSC7Symlink(reported, over: live)
+        }
+        return fallback
+    }
+
+    /// Queries the live working directory of the foreground process or pane shell
+    /// on this Mac while the session runs. When `interactiveShellOnly` is true,
+    /// inspects a foreign foreground leader only if it is an interactive shell.
+    @MainActor
+    func liveLocalWorkingDirectory(
+        interactiveShellOnly: Bool = true,
+        using inspector: any TerminalProcessInspecting = SystemTerminalProcessInspector()
+    ) -> String? {
         guard remoteDestination == nil else {
             return nil
         }
-        let inspector = SystemTerminalProcessInspector()
+        let foregroundPID: pid_t?
+        let shellPID: pid_t
         if let persistentView {
-            if let fgPID = persistentView.session.state.info?.foreground?.pid,
-               let dir = inspector.workingDirectory(for: pid_t(fgPID)) {
-                return dir
+            guard persistentView.session.state.exitStatus == nil else {
+                return nil
             }
-            if persistentShellPID > 0, let dir = inspector.workingDirectory(for: persistentShellPID) {
-                return dir
-            }
+            foregroundPID = remoteInfoMode != .off
+                ? persistentView.session.state.info?.foreground.map { pid_t($0.pid) }
+                : nil
+            shellPID = persistentShellPID
+        } else if let process = terminal?.process, process.running {
+            foregroundPID = inspector.foregroundProcessGroup(for: process.childfd)
+            shellPID = process.shellPid
+        } else {
             return nil
         }
-        if let process = terminal?.process, process.running {
-            if let group = inspector.foregroundProcessGroup(for: process.childfd),
-               let dir = inspector.workingDirectory(for: group) {
-                return dir
+        if let fg = foregroundPID {
+            let canInspectForeground = !interactiveShellOnly
+                || fg == shellPID
+                || Self.isInteractiveShellLeader(fg, using: inspector)
+            guard canInspectForeground else {
+                return nil
             }
-            if process.shellPid > 0, let dir = inspector.workingDirectory(for: process.shellPid) {
-                return dir
-            }
+            return inspector.workingDirectory(for: fg)
         }
-        return nil
+        guard shellPID > 0 else {
+            return nil
+        }
+        return inspector.workingDirectory(for: shellPID)
     }
 
     /// Computes the screen-space cursor cell rect directly from SwiftTerm's viewport snapshot and
@@ -2372,6 +2501,7 @@ extension TerminalSessionController {
             }
             switch result {
             case .success(let record):
+                self.persistentShellPID = record.shellPID
                 created()
                 self.attachReplacementSession(record.id)
             case .failure(let error):

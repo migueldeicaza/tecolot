@@ -87,7 +87,7 @@ final class CommandPaletteModel {
         let resolvedScope: PaletteScope
         if case .directoryPicker(nil) = initialScope {
             resolvedScope = .directoryPicker(
-                initialPath: CommandPaletteCatalog.normalizedDirectoryPath(catalog.context.activePane?.currentWorkingDirectory)
+                initialPath: CommandPaletteCatalog.normalizedDirectoryPath(catalog.context.activePane?.resolvedWorkingDirectory())
             )
         } else {
             resolvedScope = initialScope
@@ -444,7 +444,7 @@ final class CommandPaletteModel {
         let resolvedScope: PaletteScope
         if case .directoryPicker(nil) = scope {
             resolvedScope = .directoryPicker(
-                initialPath: CommandPaletteCatalog.normalizedDirectoryPath(catalog.context.activePane?.currentWorkingDirectory)
+                initialPath: CommandPaletteCatalog.normalizedDirectoryPath(catalog.context.activePane?.resolvedWorkingDirectory())
             )
         } else {
             resolvedScope = scope
@@ -543,8 +543,12 @@ final class CommandPaletteModel {
         cancelDirectoryLoad()
         let frame = currentFrame
 
-        if case .directoryPicker = frame.scope {
-            rebuildDirectoryScope(query: frame.query, preferredSelectionID: preferredSelectionID)
+        if case .directoryPicker(let initialPath) = frame.scope {
+            rebuildDirectoryScope(
+                query: frame.query,
+                baseDirectory: initialPath,
+                preferredSelectionID: preferredSelectionID
+            )
             return
         }
 
@@ -592,7 +596,11 @@ final class CommandPaletteModel {
         onItemsChanged?()
     }
 
-    private func rebuildDirectoryScope(query: String, preferredSelectionID: String?) {
+    private func rebuildDirectoryScope(
+        query: String,
+        baseDirectory: String?,
+        preferredSelectionID: String?
+    ) {
         let pane = catalog.context.activePane
         guard pane?.canChangeDirectory != false else {
             applyBuiltItems(
@@ -605,7 +613,7 @@ final class CommandPaletteModel {
 
         let resolved = CommandPaletteCatalog.resolveDirectoryQuery(
             query,
-            baseDirectory: pane?.currentWorkingDirectory
+            baseDirectory: baseDirectory
         )
         let cachedNames = directoryNamesCache[resolved.searchDir]
         let generation = directoryLoadGeneration

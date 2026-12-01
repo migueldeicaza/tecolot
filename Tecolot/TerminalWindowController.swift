@@ -1016,7 +1016,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
         let saved = group.selectedTab?.savedSpec?.restoredTab?.tab.root.panes.first
         let spec = WindowOpener.inheritedTabSpec(
             profileID: pane?.profile.id ?? saved?.profileID,
-            workingDirectory: pane?.currentWorkingDirectory ?? saved?.directory?.path,
+            workingDirectory: pane?.resolvedWorkingDirectory() ?? saved?.directory?.path,
             remoteDestination: pane?.remoteDestination ?? saved?.remoteDestination
         )
         let tab = TerminalTab(spec: spec, startsProcesses: startsProcesses)

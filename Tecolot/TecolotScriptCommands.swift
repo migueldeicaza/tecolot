@@ -10,8 +10,11 @@ import AppKit
 @objc(OpenTerminalScriptCommand)
 final class OpenTerminalScriptCommand: NSScriptCommand {
     override func performDefaultImplementation() -> Any? {
-        let directory = directParameter as? String
-        WindowOpener.openWindow(spec: LaunchSpec(workingDirectory: directory))
+        var spec = WindowOpener.inheritedWindowSpec()
+        if let directory = directParameter as? String, !directory.isEmpty {
+            spec.workingDirectory = directory
+        }
+        WindowOpener.openWindow(spec: spec)
         return nil
     }
 }

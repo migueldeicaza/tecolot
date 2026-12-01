@@ -29,12 +29,27 @@ protocol TerminalProcessInspecting {
     func foregroundProcessGroup(for fileDescriptor: Int32) -> pid_t?
     func executablePath(for processID: pid_t) -> String?
     func processName(for processID: pid_t) -> String?
+    func workingDirectory(for processID: pid_t) -> String?
+    func processArguments(for processID: pid_t) -> [String]?
+    func hasChildren(_ processID: pid_t) -> Bool
     func foregroundProcesses(in processGroup: pid_t) -> [TerminalForegroundProcess]
 }
 
 extension TerminalProcessInspecting {
     func processName(for processID: pid_t) -> String? {
         nil
+    }
+
+    func workingDirectory(for processID: pid_t) -> String? {
+        nil
+    }
+
+    func processArguments(for processID: pid_t) -> [String]? {
+        nil
+    }
+
+    func hasChildren(_ processID: pid_t) -> Bool {
+        false
     }
 
     func foregroundProcesses(in processGroup: pid_t) -> [TerminalForegroundProcess] {
@@ -97,6 +112,10 @@ struct SystemTerminalProcessInspector: TerminalProcessInspecting {
                 return path.isEmpty ? nil : path
             }
         }
+    }
+
+    nonisolated func processArguments(for processID: pid_t) -> [String]? {
+        TerminalSessionController.processArguments(of: processID)
     }
 
     nonisolated func foregroundProcesses(in processGroup: pid_t) -> [TerminalForegroundProcess] {

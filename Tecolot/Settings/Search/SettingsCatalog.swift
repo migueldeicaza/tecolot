@@ -424,7 +424,7 @@ extension SettingID {
         case .generalNewTabsCurrentDirectory:
             return settingEntry(self, .general, in: .generalSectionNewWindows,
                            "Open with the working directory of the current tab",
-                           "Start new tabs in the folder of the tab you are in.",
+                           "Start new windows and tabs in the folder of the tab you are in.",
                            keywords: ["cwd", "folder", "current directory", "inherit directory", "pwd", "path"])
         case .generalNewTabsCurrentProfile:
             return settingEntry(self, .general, in: .generalSectionNewWindows, "Use the profile of the current window",

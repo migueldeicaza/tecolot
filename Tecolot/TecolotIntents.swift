@@ -17,7 +17,11 @@ struct OpenTerminalWindowIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        WindowOpener.openWindow(spec: LaunchSpec(workingDirectory: normalizedDirectory))
+        var spec = WindowOpener.inheritedWindowSpec()
+        if let directory = normalizedDirectory {
+            spec.workingDirectory = directory
+        }
+        WindowOpener.openWindow(spec: spec)
         return .result()
     }
 

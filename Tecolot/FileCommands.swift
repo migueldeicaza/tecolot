@@ -33,7 +33,7 @@ struct FileCommands: Commands {
 
         CommandGroup(replacing: .newItem) {
             Button("New Window") {
-                WindowOpener.openWindow(spec: LaunchSpec())
+                WindowOpener.openWindow(spec: WindowOpener.inheritedWindowSpec())
             }
             .appShortcut(.newWindow, store: shortcuts)
 
@@ -56,7 +56,7 @@ struct FileCommands: Commands {
             Menu("New Window with Profile") {
                 ForEach(profiles.profiles) { profile in
                     Button(profile.name) {
-                        WindowOpener.openWindow(spec: LaunchSpec(profileID: profile.id))
+                        WindowOpener.openWindow(spec: WindowOpener.inheritedWindowSpec(profileID: profile.id))
                     }
                 }
             }
@@ -82,7 +82,7 @@ struct FileCommands: Commands {
                 .appShortcut(.newPersistentTab, store: shortcuts)
 
                 Button("New Persistent Window") {
-                    var spec = LaunchSpec()
+                    var spec = WindowOpener.inheritedWindowSpec()
                     spec.persistent = true
                     WindowOpener.openWindow(spec: spec)
                 }

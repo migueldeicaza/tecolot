@@ -118,7 +118,7 @@ enum WindowOpener {
         let front = TerminalSessionRegistry.shared.controller(for: frontTerminalWindow())
         return inheritedTabSpec(
             profileID: front?.profile.id,
-            workingDirectory: front?.currentWorkingDirectory,
+            workingDirectory: front?.resolvedWorkingDirectory(),
             remoteDestination: front?.remoteDestination
         )
     }
@@ -140,6 +140,33 @@ enum WindowOpener {
             spec.persistent = true
         }
         return spec
+    }
+
+    /// The LaunchSpec a New Window should use, inheriting the front local tab's
+    /// working directory when the General directory-inheritance setting is on.
+    /// Remote tabs do not leak remote paths into a new local window, and the
+    /// profile remains the default unless `profileID` is explicitly specified.
+    static func inheritedWindowSpec(profileID: TerminalProfile.ID? = nil) -> LaunchSpec {
+        let front = TerminalSessionRegistry.shared.controller(for: frontTerminalWindow())
+        return inheritedWindowSpec(
+            profileID: profileID,
+            workingDirectory: front?.resolvedWorkingDirectory(),
+            remoteDestination: front?.remoteDestination
+        )
+    }
+
+    static func inheritedWindowSpec(
+        profileID: TerminalProfile.ID? = nil,
+        workingDirectory: String?,
+        remoteDestination: String?,
+        defaults: UserDefaults = .standard
+    ) -> LaunchSpec {
+        let inheritDirectory = defaults.object(forKey: WindowOpener.newTabsUseCurrentDirectoryKey) as? Bool ?? WindowOpener.newTabsUseCurrentDirectoryDefault
+        let localDirectory = remoteDestination == nil ? workingDirectory : nil
+        return LaunchSpec(
+            profileID: profileID,
+            workingDirectory: inheritDirectory ? localDirectory : nil
+        )
     }
 }
 
