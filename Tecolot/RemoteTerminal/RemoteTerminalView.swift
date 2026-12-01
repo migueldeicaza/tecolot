@@ -1902,10 +1902,20 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         applyPointer(at: point, modifiers: modifiers)
     }
 
+    /// Returns the active pointer cursor. Tests replace this closure alongside
+    /// `applyPointerCursor` so concurrent test windows or the real desktop
+    /// pointer cannot overwrite process-global `NSCursor.current`.
+    var currentPointerCursor: () -> NSCursor = { NSCursor.current }
+
+    /// Applies a new pointer cursor. Tests replace this closure alongside
+    /// `currentPointerCursor` to observe cursor updates without relying on
+    /// process-global `NSCursor.current`.
+    var applyPointerCursor: (NSCursor) -> Void = { $0.set() }
+
     private func applyPointer(at point: NSPoint, modifiers: NSEvent.ModifierFlags? = nil) {
         let cursor = pointerCursor(at: point, modifiers: modifiers ?? heldModifierFlags())
-        if NSCursor.current != cursor {
-            cursor.set()
+        if currentPointerCursor() != cursor {
+            applyPointerCursor(cursor)
         }
     }
 

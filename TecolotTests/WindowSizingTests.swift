@@ -47,7 +47,11 @@ struct ManagerWindowSizingTests {
         let suite = "review-window-size-\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         let store = TerminalWindowSizeStore(defaults: defaults)
-        return (TerminalWindowManager(registry: TerminalSessionRegistry(), windowSizeStore: store), store, defaults, suite)
+        let manager = TerminalWindowManager(registry: TerminalSessionRegistry(), windowSizeStore: store)
+        manager.makeWindow = { [weak manager] group in
+            TerminalWindowController(group: group, manager: manager!, defaults: defaults)
+        }
+        return (manager, store, defaults, suite)
     }
 
     @Test func everyManagerWindowUsesSavedSizeAndPosition() throws {
@@ -105,6 +109,10 @@ struct ManagerWindowSizingTests {
             }
             defaults.removePersistentDomain(forName: suite)
         }
+        defaults.set("horizontal", forKey: ProgramActivityPreferences.tabStyleKey)
+        let storedPadding = GlobalAppearanceSettings.storedTerminalPadding
+        let cardPadding: GlobalAppearanceSettings.TerminalPadding = storedPadding == .off ? .minimal : storedPadding
+        defaults.set(cardPadding.rawValue, forKey: GlobalAppearanceSettings.terminalPaddingKey)
         let group = manager.newGroup(tab: TerminalTab(startsProcesses: false))
         let owner = try #require(manager.openWindow(group: group) as? TerminalWindowController)
         let window = try #require(owner.window)
@@ -112,7 +120,6 @@ struct ManagerWindowSizingTests {
         var profile = TerminalProfile(name: "Small")
         profile.columns = 70
         profile.rows = 18
-        defaults.set("horizontal", forKey: ProgramActivityPreferences.tabStyleKey)
         let preferences = SidebarPreferences(defaults: defaults)
         let terminal = TerminalProfileWindowSizer.contentSize(for: profile)
         store.prepare(window, profile: profile, style: preferences, policy: .profile, cascadeFrom: source)

@@ -148,12 +148,17 @@ private final class PointerTestServer: @unchecked Sendable {
 }
 
 @MainActor
+private final class PointerCursorBox {
+    var current: NSCursor = .arrow
+}
+
+@MainActor
 @Suite(.serialized)
 struct RemotePointerCursorTests {
     private func makeFixture(
         columns: Int = 20,
         rows: Int = 6
-    ) async throws -> (server: PointerTestServer, session: RemoteSession, view: RemoteTerminalView, window: NSWindow) {
+    ) async throws -> (server: PointerTestServer, session: RemoteSession, view: RemoteTerminalView, window: NSWindow, cursor: PointerCursorBox) {
         RemoteTerminalView.ignoresSystemFlagsMonitor = true
         var fds: [Int32] = [0, 0]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else {
@@ -163,7 +168,10 @@ struct RemotePointerCursorTests {
         let session = RemoteSession(socket: fds[0], clientName: "pointer-test", build: "test")
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         let view = RemoteTerminalView(session: session, font: font)
+        let cursor = PointerCursorBox()
         view.heldModifierFlags = { [] }
+        view.currentPointerCursor = { cursor.current }
+        view.applyPointerCursor = { cursor.current = $0 }
         let size = NSSize(
             width: view.cellSize.width * CGFloat(columns),
             height: view.cellSize.height * CGFloat(rows)
@@ -182,7 +190,7 @@ struct RemotePointerCursorTests {
             session.state.connected && session.state.lastFrameSequence >= 1
         }
         await flushMainQueue()
-        return (server, session, view, window)
+        return (server, session, view, window, cursor)
     }
 
     private func wait(_ what: String, timeout: TimeInterval = 5, _ condition: () -> Bool) async throws {
@@ -234,33 +242,32 @@ struct RemotePointerCursorTests {
     }
 
     @Test func mouseReportingAndShiftCaptureUpdateStationaryPointer() async throws {
-        let (server, session, view, window) = try await makeFixture()
+        let (server, session, view, window, cursor) = try await makeFixture()
         defer {
             window.orderOut(nil)
             session.close()
             server.close()
             RemoteTerminalView.ignoresSystemFlagsMonitor = false
-            NSCursor.arrow.set()
         }
         let center = pointInWindow(view: view, column: 2, row: 1)
         view.pointerLocationInTopmostWindow = { _ in center }
-        NSCursor.arrow.set()
+        cursor.current = .arrow
 
         // 1. Plain output shows I-beam.
         view.refreshPointer()
-        #expect(NSCursor.current === NSCursor.iBeam)
+        #expect(cursor.current === NSCursor.iBeam)
 
         // Mouse reporting (bit 0) updates the stationary pointer to arrow.
         server.sendFrame(pointerModes: 1)
         try await wait("mouse reporting arrow") {
-            session.state.mouseReporting && NSCursor.current === NSCursor.arrow
+            session.state.mouseReporting && cursor.current === NSCursor.arrow
         }
-        #expect(NSCursor.current === NSCursor.arrow)
+        #expect(cursor.current === NSCursor.arrow)
 
         // 2. Shift bypasses mouse reporting when mouseShiftCapture is false.
         #expect(!session.state.mouseShiftCapture)
         view.refreshPointer(modifiers: .shift)
-        #expect(NSCursor.current === NSCursor.iBeam)
+        #expect(cursor.current === NSCursor.iBeam)
 
         // With bit 6 (mouseShiftCapture) set, Shift keeps the arrow.
         server.sendFrame(pointerModes: 1 | (1 << 6))
@@ -269,32 +276,31 @@ struct RemotePointerCursorTests {
         }
         await flushMainQueue()
         view.refreshPointer(modifiers: .shift)
-        #expect(NSCursor.current === NSCursor.arrow)
+        #expect(cursor.current === NSCursor.arrow)
 
         // 3. False values for allowMouseReporting or remoteInputEnabled restore I-beam.
         view.heldModifierFlags = { [] }
         view.refreshPointer()
-        #expect(NSCursor.current === NSCursor.arrow)
+        #expect(cursor.current === NSCursor.arrow)
 
         view.allowMouseReporting = false
-        #expect(NSCursor.current === NSCursor.iBeam)
+        #expect(cursor.current === NSCursor.iBeam)
         view.allowMouseReporting = true
-        #expect(NSCursor.current === NSCursor.arrow)
+        #expect(cursor.current === NSCursor.arrow)
 
         view.remoteInputEnabled = false
-        #expect(NSCursor.current === NSCursor.iBeam)
+        #expect(cursor.current === NSCursor.iBeam)
         view.remoteInputEnabled = true
-        #expect(NSCursor.current === NSCursor.arrow)
+        #expect(cursor.current === NSCursor.arrow)
     }
 
     @Test func osc8HoverShowsPointingHandHighlightsWrappedSpanAndRespectsPolicy() async throws {
-        let (server, session, view, window) = try await makeFixture(columns: 12, rows: 4)
+        let (server, session, view, window, cursor) = try await makeFixture(columns: 12, rows: 4)
         defer {
             window.orderOut(nil)
             session.close()
             server.close()
             RemoteTerminalView.ignoresSystemFlagsMonitor = false
-            NSCursor.arrow.set()
         }
         let missing = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString + ".txt")
@@ -318,11 +324,11 @@ struct RemotePointerCursorTests {
 
         let allowedPoint = pointInWindow(view: view, column: 6, row: 0)
         view.pointerLocationInTopmostWindow = { _ in allowedPoint }
-        NSCursor.iBeam.set()
+        cursor.current = .iBeam
 
         // 4. Command-hover over an allowed wrapped OSC 8 link shows hand and both wrapped ranges.
         view.refreshPointer(modifiers: .command)
-        #expect(NSCursor.current === NSCursor.pointingHand)
+        #expect(cursor.current === NSCursor.pointingHand)
         #expect(view.linkHighlightRanges == [
             TerminalExternalLinkRange(line: 0, range: 4 ..< 12),
             TerminalExternalLinkRange(line: 1, range: 0 ..< 4),
@@ -330,27 +336,27 @@ struct RemotePointerCursorTests {
 
         // Command release restores I-beam and clears linkHighlightRanges.
         view.refreshPointer(modifiers: [])
-        #expect(NSCursor.current === NSCursor.iBeam)
+        #expect(cursor.current === NSCursor.iBeam)
         #expect(view.linkHighlightRanges == nil)
 
         // 6. Setting allowsOsc8Links to false during Command-hover restores I-beam and clears highlight.
         view.heldModifierFlags = { .command }
         view.refreshPointer()
-        #expect(NSCursor.current === NSCursor.pointingHand)
+        #expect(cursor.current === NSCursor.pointingHand)
         #expect(view.linkHighlightRanges != nil)
 
         view.allowsOsc8Links = false
-        #expect(NSCursor.current === NSCursor.iBeam)
+        #expect(cursor.current === NSCursor.iBeam)
         #expect(view.linkHighlightRanges == nil)
         view.allowsOsc8Links = true
-        #expect(NSCursor.current === NSCursor.pointingHand)
+        #expect(cursor.current === NSCursor.pointingHand)
         #expect(view.linkHighlightRanges != nil)
 
         // 5. Policy-blocked OSC 8 links keep I-beam (both sync non-file and async missing file).
         let badWebPoint = pointInWindow(view: view, column: 1, row: 3)
         view.pointerLocationInTopmostWindow = { _ in badWebPoint }
         view.refreshPointer(modifiers: .command)
-        #expect(NSCursor.current === NSCursor.iBeam)
+        #expect(cursor.current === NSCursor.iBeam)
 
         let blockedFilePoint = pointInWindow(view: view, column: 1, row: 2)
         view.pointerLocationInTopmostWindow = { _ in blockedFilePoint }
@@ -359,17 +365,16 @@ struct RemotePointerCursorTests {
             !view.hasPendingFileLinkChecks
         }
         await flushMainQueue()
-        #expect(NSCursor.current === NSCursor.iBeam)
+        #expect(cursor.current === NSCursor.iBeam)
     }
 
     @Test func selectionDragKeepsIBeamOverLinkAndResignKeyClearsStuckDrag() async throws {
-        let (server, session, view, window) = try await makeFixture(columns: 20, rows: 4)
+        let (server, session, view, window, cursor) = try await makeFixture(columns: 20, rows: 4)
         defer {
             window.orderOut(nil)
             session.close()
             server.close()
             RemoteTerminalView.ignoresSystemFlagsMonitor = false
-            NSCursor.arrow.set()
         }
         server.defineLinks([1: ";https://example.com"])
         let row0 = server.makeRow(line: 0, text: "hello world link", linkID: 1, linkColumns: 12 ..< 16)
@@ -385,30 +390,29 @@ struct RemotePointerCursorTests {
         view.heldModifierFlags = { .command }
 
         view.refreshPointer()
-        #expect(NSCursor.current === NSCursor.pointingHand)
+        #expect(cursor.current === NSCursor.pointingHand)
 
         // Start a local selection drag across the link.
         view.mouseDown(with: try mouseEvent(type: .leftMouseDown, location: start, window: window, eventNumber: 1))
         view.mouseDragged(with: try mouseEvent(
             type: .leftMouseDragged, location: linkPoint, modifiers: .command, window: window, eventNumber: 2
         ))
-        #expect(NSCursor.current === NSCursor.iBeam)
+        #expect(cursor.current === NSCursor.iBeam)
         #expect(view.linkHighlightRanges == nil)
 
         // Simulate a lost mouseUp when the window resigns key: the stuck drag clears.
         NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
         view.refreshPointer(modifiers: .command)
-        #expect(NSCursor.current === NSCursor.pointingHand)
+        #expect(cursor.current === NSCursor.pointingHand)
     }
 
     @Test func overlaysLeavePointerAloneAndClearHoverHighlight() async throws {
-        let (server, session, view, window) = try await makeFixture(columns: 30, rows: 10)
+        let (server, session, view, window, cursor) = try await makeFixture(columns: 30, rows: 10)
         defer {
             window.orderOut(nil)
             session.close()
             server.close()
             RemoteTerminalView.ignoresSystemFlagsMonitor = false
-            NSCursor.arrow.set()
         }
         server.defineLinks([1: ";https://example.com"])
         let row0 = server.makeRow(line: 0, text: "link", linkID: 1, linkColumns: 0 ..< 4)
@@ -427,7 +431,7 @@ struct RemotePointerCursorTests {
         let linkPoint = pointInWindow(view: view, column: 1, row: 0)
         view.pointerLocationInTopmostWindow = { _ in linkPoint }
         view.refreshPointer(modifiers: .command)
-        #expect(NSCursor.current === NSCursor.pointingHand)
+        #expect(cursor.current === NSCursor.pointingHand)
         #expect(view.linkHighlightRanges != nil)
 
         // Moving onto the FindBar leaves cursor alone and clears linkHighlightRanges.
@@ -439,9 +443,9 @@ struct RemotePointerCursorTests {
             #expect(rect.intersection(findBar.frame).isEmpty)
         }
         let findCenter = findBar.convert(NSPoint(x: findBar.bounds.midX, y: findBar.bounds.midY), to: nil)
-        NSCursor.arrow.set()
+        cursor.current = .arrow
         view.mouseMoved(with: try mouseEvent(type: .mouseMoved, location: findCenter, modifiers: .command, window: window))
-        #expect(NSCursor.current === NSCursor.arrow)
+        #expect(cursor.current === NSCursor.arrow)
         #expect(view.linkHighlightRanges == nil)
 
         // Re-establish hover, then verify Banner overlay clears hover and is excluded from cursor rects.
@@ -456,9 +460,9 @@ struct RemotePointerCursorTests {
             #expect(rect.intersection(banner.frame).isEmpty)
         }
         let bannerCenter = banner.convert(NSPoint(x: banner.bounds.midX, y: banner.bounds.midY), to: nil)
-        NSCursor.arrow.set()
+        cursor.current = .arrow
         view.mouseMoved(with: try mouseEvent(type: .mouseMoved, location: bannerCenter, modifiers: .command, window: window))
-        #expect(NSCursor.current === NSCursor.arrow)
+        #expect(cursor.current === NSCursor.arrow)
         #expect(view.linkHighlightRanges == nil)
 
         // Visible scroller leaves pointer alone, clears hover, and is excluded from cursor rects.
@@ -473,9 +477,9 @@ struct RemotePointerCursorTests {
             #expect(rect.intersection(scroller.frame).isEmpty)
         }
         let scrollerCenter = scroller.convert(NSPoint(x: scroller.bounds.midX, y: scroller.bounds.midY), to: nil)
-        NSCursor.arrow.set()
+        cursor.current = .arrow
         view.mouseMoved(with: try mouseEvent(type: .mouseMoved, location: scrollerCenter, modifiers: .command, window: window))
-        #expect(NSCursor.current === NSCursor.arrow)
+        #expect(cursor.current === NSCursor.arrow)
         #expect(view.linkHighlightRanges == nil)
 
         // When hidden again, the scroller area is back in terminal cursor rects.
@@ -507,8 +511,13 @@ struct RemotePointerCursorTests {
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         let paneA = RemoteTerminalView(session: sessionA, font: font)
         let paneB = RemoteTerminalView(session: sessionB, font: font)
+        let cursor = PointerCursorBox()
         paneA.heldModifierFlags = { [] }
         paneB.heldModifierFlags = { [] }
+        paneA.currentPointerCursor = { cursor.current }
+        paneA.applyPointerCursor = { cursor.current = $0 }
+        paneB.currentPointerCursor = { cursor.current }
+        paneB.applyPointerCursor = { cursor.current = $0 }
 
         let paneSize = NSSize(width: paneA.cellSize.width * 20, height: paneA.cellSize.height * 6)
         let container = NSView(frame: NSRect(x: 0, y: 0, width: paneSize.width * 2, height: paneSize.height))
@@ -532,7 +541,6 @@ struct RemotePointerCursorTests {
             serverA.close()
             serverB.close()
             RemoteTerminalView.ignoresSystemFlagsMonitor = false
-            NSCursor.arrow.set()
         }
 
         sessionA.start(size: WireGridSize(columns: 20, rows: 6), focused: true)
@@ -555,15 +563,15 @@ struct RemotePointerCursorTests {
         let paneBLinkPoint = pointInWindow(view: paneB, column: 2, row: 0)
         paneA.pointerLocationInTopmostWindow = { _ in paneBLinkPoint }
         paneB.pointerLocationInTopmostWindow = { _ in paneBLinkPoint }
-        NSCursor.iBeam.set()
+        cursor.current = .iBeam
 
         RemoteTerminalView.handlePointerFlagsChanged(.command)
-        #expect(NSCursor.current === NSCursor.pointingHand)
+        #expect(cursor.current === NSCursor.pointingHand)
         #expect(paneB.linkHighlightRanges == [TerminalExternalLinkRange(line: 0, range: 0 ..< 5)])
         #expect(paneA.linkHighlightRanges == nil)
 
         RemoteTerminalView.handlePointerFlagsChanged([])
-        #expect(NSCursor.current === NSCursor.iBeam)
+        #expect(cursor.current === NSCursor.iBeam)
         #expect(paneB.linkHighlightRanges == nil)
     }
 
@@ -575,13 +583,12 @@ struct RemotePointerCursorTests {
         let existing = dir.appendingPathComponent("note.txt")
         try Data("hi".utf8).write(to: existing)
 
-        let (server, session, view, window) = try await makeFixture(columns: 16, rows: 3)
+        let (server, session, view, window, cursor) = try await makeFixture(columns: 16, rows: 3)
         defer {
             window.orderOut(nil)
             session.close()
             server.close()
             RemoteTerminalView.ignoresSystemFlagsMonitor = false
-            NSCursor.arrow.set()
         }
         var opened: [String] = []
         view.openLinkHandler = { opened.append($0.link) }
@@ -597,16 +604,16 @@ struct RemotePointerCursorTests {
         let linkPoint = pointInWindow(view: view, column: 2, row: 0)
         view.pointerLocationInTopmostWindow = { _ in linkPoint }
         view.heldModifierFlags = { .command }
-        NSCursor.iBeam.set()
+        cursor.current = .iBeam
 
         // Local persistent pane: first synchronous hover does not block main.
         // Leaving and returning during the in-flight check still resolves to pointing hand.
         view.refreshPointer(modifiers: .command)
-        #expect(NSCursor.current === NSCursor.iBeam)
+        #expect(cursor.current === NSCursor.iBeam)
         view.refreshPointer(modifiers: [])
         view.refreshPointer(modifiers: .command)
         try await wait("async file link check resolves to pointing hand") {
-            NSCursor.current === NSCursor.pointingHand
+            cursor.current === NSCursor.pointingHand
         }
 
         // A remote SSH destination blocks file: links on hover and passes Command-clicks to mouse reporting.
@@ -615,7 +622,7 @@ struct RemotePointerCursorTests {
             session.state.mouseReporting
         }
         view.remoteDestination = "user@example.com"
-        #expect(NSCursor.current === NSCursor.arrow)
+        #expect(cursor.current === NSCursor.arrow)
         #expect(view.linkHighlightRanges == nil)
         view.mouseDown(with: try mouseEvent(type: .leftMouseDown, location: linkPoint, modifiers: .command, window: window, eventNumber: 1))
         view.mouseUp(with: try mouseEvent(type: .leftMouseUp, location: linkPoint, modifiers: .command, window: window, eventNumber: 2))
@@ -626,13 +633,12 @@ struct RemotePointerCursorTests {
     }
 
     @Test func commandClickOpensAcrossCellsOfSameLinkHandlesWideCharsAndCancelsOutside() async throws {
-        let (server, session, view, window) = try await makeFixture(columns: 16, rows: 3)
+        let (server, session, view, window, cursor) = try await makeFixture(columns: 16, rows: 3)
         defer {
             window.orderOut(nil)
             session.close()
             server.close()
             RemoteTerminalView.ignoresSystemFlagsMonitor = false
-            NSCursor.arrow.set()
         }
         var opened: [String] = []
         view.openLinkHandler = { opened.append($0.link) }
@@ -673,7 +679,7 @@ struct RemotePointerCursorTests {
         let wideSpacer = pointInWindow(view: view, column: 1, row: 1)
         view.pointerLocationInTopmostWindow = { _ in wideSpacer }
         view.refreshPointer(modifiers: .command)
-        #expect(NSCursor.current === NSCursor.pointingHand)
+        #expect(cursor.current === NSCursor.pointingHand)
         #expect(view.linkHighlightRanges == [TerminalExternalLinkRange(line: 1, range: 0 ..< 6)])
 
         view.mouseDown(with: try mouseEvent(type: .leftMouseDown, location: wideLead, modifiers: .command, window: window, eventNumber: 7))
@@ -682,13 +688,12 @@ struct RemotePointerCursorTests {
     }
 
     @Test func mode1003DeduplicatesCellMotionIgnoresCoveredWindowAndResignKeyClearsPressedButton() async throws {
-        let (server, session, view, window) = try await makeFixture(columns: 20, rows: 6)
+        let (server, session, view, window, _) = try await makeFixture(columns: 20, rows: 6)
         defer {
             window.orderOut(nil)
             session.close()
             server.close()
             RemoteTerminalView.ignoresSystemFlagsMonitor = false
-            NSCursor.arrow.set()
         }
         // Enable DECSET 1003 any-event tracking (mode 4, cell-based).
         let row0 = server.makeRow(line: 0, text: "hello world")
@@ -771,13 +776,12 @@ struct RemotePointerCursorTests {
     }
 
     @Test func simultaneousMouseButtonsReleaseIndependentlyAndCoveredMoveResetsMotionCache() async throws {
-        let (server, session, view, window) = try await makeFixture(columns: 20, rows: 6)
+        let (server, session, view, window, _) = try await makeFixture(columns: 20, rows: 6)
         defer {
             window.orderOut(nil)
             session.close()
             server.close()
             RemoteTerminalView.ignoresSystemFlagsMonitor = false
-            NSCursor.arrow.set()
         }
         let row0 = server.makeRow(line: 0, text: "hello world")
         server.sendFrame(pointerModes: 4, changedRows: [row0])
