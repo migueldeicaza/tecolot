@@ -46,10 +46,16 @@ final class TabItemView: NSView {
     private var key = false
     private var chrome = TabStripChrome(theme: nil, opacity: 1, key: false, appearance: .currentDrawing())
     private var closePosition = TabStripPreferences.closeButtonPositionDefault
-    /// Close button on the left reserves a fixed 32 pt leading slot.
-    /// Sidebar rows are unaffected.
+    private var titleAlignment = TabStripPreferences.titleAlignmentDefault
+    /// Close button on the left reserves a fixed 32 pt leading slot, whatever
+    /// the title alignment. Sidebar rows are unaffected by either setting.
     private var closesOnLeft: Bool {
         !isSidebarRow && closePosition == .left
+    }
+    /// Icon stack and title centred as a group within the strip cell.
+    /// Sidebar rows are unaffected.
+    private var centersContent: Bool {
+        !isSidebarRow && titleAlignment == .center
     }
     private let accessibleClose = TabCloseAccessibilityElement()
     override func accessibilityChildren() -> [Any]? {
@@ -158,6 +164,7 @@ final class TabItemView: NSView {
         titleField.stringValue = tab.title
         toolTip = tab.title
         closePosition = preferences.closeButtonPosition
+        titleAlignment = preferences.titleAlignment
         iconCount = min(isSidebarRow ? 3 : 5, min(preferences.iconCount, tab.loadedWorkspace?.controllers.count ?? 0))
         icon.isHidden = iconCount == 0
         if let workspace = tab.loadedWorkspace, iconCount > 0 {
@@ -314,10 +321,20 @@ final class TabItemView: NSView {
                     : ((!closesOnLeft && !closeButton.isHidden) || workingDots.visible ? 32 : 10.5)
             let gap: CGFloat = iconCount == 0 ? 0 : (iconCount == 1 ? 9.5 : 8)
             let fixed = stackWidth + gap
+            let room = max(0, bounds.width - lead - trail - fixed)
+            let natural = editor != nil ? room : ceil(titleField.intrinsicContentSize.width)
+            let titleWidth = min(natural, room)
+            let group = fixed + titleWidth
             var x = lead
+            if centersContent {
+                x = (bounds.width - group) / 2
+                x = min(x, bounds.width - trail - group)
+                x = max(x, lead)
+            }
             if stackWidth > 0 {
                 x = max(10.5, min(x, bounds.width - 10.5 - stackWidth))
             }
+            x = (x * 2).rounded() / 2
             icon.frame = NSRect(x: x, y: 4, width: stackWidth, height: 24)
             start = x + fixed
             titleClip.frame = NSRect(x: start, y: 7, width: max(0, bounds.width - trail - start), height: 18)

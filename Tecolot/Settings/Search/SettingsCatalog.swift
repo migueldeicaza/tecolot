@@ -41,6 +41,7 @@ enum SettingID: String, CaseIterable, Hashable {
     case tabsStyle
     case tabsFillAvailableSpace
     case tabsCloseButtonPosition
+    case tabsTitleAlignment
     case tabsShowIcons
     case tabsCommandDigits
     case tabsSectionLook
@@ -489,6 +490,12 @@ extension SettingID {
             return settingEntry(self, .tabs, in: .tabsSectionLayout, "Close button",
                            "Put the tab close button on the right or the left.",
                            keywords: ["close tab", "x button", "left", "right", "mac", "safari"],
+                           note: "Shown when tabs are above the terminal.",
+                           revealedBy: .tabsStyle)
+        case .tabsTitleAlignment:
+            return settingEntry(self, .tabs, in: .tabsSectionLayout, "Title alignment",
+                           "Left-align the icon and title in each tab, or center them.",
+                           keywords: ["center", "centered", "centre", "middle", "left aligned", "safari", "tab title position"],
                            note: "Shown when tabs are above the terminal.",
                            revealedBy: .tabsStyle)
         case .tabsShowIcons:

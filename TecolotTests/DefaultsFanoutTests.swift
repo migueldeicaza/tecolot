@@ -226,6 +226,7 @@ struct DefaultsFanoutTests {
             // Off hides the icons: the icon count in the snapshot changes.
             (TabStripPreferences.trackRunningProgramsKey, false),
             (TabStripPreferences.closeButtonPositionKey, "left"),
+            (TabStripPreferences.titleAlignmentKey, "center"),
         ]
         #expect(Set(edits.map(\.0)) == Set(TabStripPreferences.observedKeys))
         for (index, edit) in edits.enumerated() {

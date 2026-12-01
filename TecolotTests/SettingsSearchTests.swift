@@ -107,6 +107,7 @@ struct SettingsSearchTests {
         // The old title, which is also the Terminal menu's wording.
         #expect(ids("use option as meta") == [.keyboardOptionAsMeta])
         #expect(ids("close button").contains(.tabsCloseButtonPosition))
+        #expect(ids("title alignment").contains(.tabsTitleAlignment))
     }
 
     @Test func titleSourceIsFoundByTheEscapeSequenceWords() {

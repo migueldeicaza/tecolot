@@ -91,12 +91,15 @@ nonisolated struct TabStripPreferences: Equatable {
     static let trackRunningProgramsDefault = true
     static let closeButtonPositionKey = "tabCloseButtonPosition"
     static let closeButtonPositionDefault = CloseButtonPosition.right
+    static let titleAlignmentKey = "tabTitleAlignment"
+    static let titleAlignmentDefault = TitleAlignment.left
     static let observedKeys = [
         iconCountKey, colorModeKey, fillKey, animationStyleKey, preferGeneratedTitlesKey, trackRunningProgramsKey,
-        closeButtonPositionKey,
+        closeButtonPositionKey, titleAlignmentKey,
     ]
     enum ColorMode: String { case always, activeTabs, activePanes, never }
     enum CloseButtonPosition: String { case left, right }
+    enum TitleAlignment: String { case left, center }
 
     /// The source of tab and window titles. The value is kept in the
     /// `preferGeneratedTitlesKey` Bool, so existing choices stay the same.
@@ -134,6 +137,7 @@ nonisolated struct TabStripPreferences: Equatable {
     var animationStyle: String
     var preferGeneratedTitles: Bool
     var closeButtonPosition: CloseButtonPosition
+    var titleAlignment: TitleAlignment
 
     init(defaults: UserDefaults = .standard) {
         iconCount = Self.effectiveIconCount(defaults)
@@ -143,6 +147,8 @@ nonisolated struct TabStripPreferences: Equatable {
         preferGeneratedTitles = defaults.object(forKey: Self.preferGeneratedTitlesKey) as? Bool ?? Self.preferGeneratedTitlesDefault
         closeButtonPosition = defaults.string(forKey: Self.closeButtonPositionKey).flatMap(CloseButtonPosition.init(rawValue:))
             ?? Self.closeButtonPositionDefault
+        titleAlignment = defaults.string(forKey: Self.titleAlignmentKey).flatMap(TitleAlignment.init(rawValue:))
+            ?? Self.titleAlignmentDefault
     }
 
     func colorsTile(selected: Bool, index: Int) -> Bool {
