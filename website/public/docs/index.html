@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en" data-root="../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Documentation — Tecolot</title>
+  <meta name="description" content="Getting started with Tecolot: installation, profiles, persistent and remote SSH sessions, default keyboard shortcuts, building from source, and crash reports.">
+  <link rel="icon" type="image/png" href="../assets/owl-64.png">
+  <script>
+    (function () {
+      var saved = localStorage.getItem("tecolot-site-theme");
+      if (saved === "light" || saved === "dark") {
+        document.documentElement.setAttribute("data-theme", saved);
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="../">
+        <img src="../assets/owl-256.png" alt="" width="28" height="28">
+        <span>Tecolot</span>
+      </a>
+      <nav class="site-nav" aria-label="Main">
+        <a href="../">Overview</a>
+        <a href="../features/">Features</a>
+        <a href="../themes/">Themes</a>
+        <a href="./" aria-current="page">Docs</a>
+        <a href="../download/">Download</a>
+      </nav>
+      <div class="header-spacer"></div>
+      <div class="header-actions">
+        <a class="icon-btn" href="https://github.com/migueldeicaza/tecolot" aria-label="GitHub repository" title="GitHub">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .7a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.3c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.8-1.3-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2A11.5 11.5 0 0 1 12 6.1c1 0 2 .1 2.9.4 2.3-1.5 3.3-1.2 3.3-1.2.7 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .7Z"/></svg>
+        </a>
+        <a class="icon-btn" href="https://discord.com/invite/rgN3yzHg8G" aria-label="Discord community" title="Discord">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.3 4.4A16.6 16.6 0 0 0 16.2 3l-.5 1.1a15.3 15.3 0 0 0-7.4 0L7.8 3a16.8 16.8 0 0 0-4.1 1.4C1.1 8.3.4 12.1.8 15.8a16.7 16.7 0 0 0 5.1 2.6l1.2-1.7-1.9-.9.5-.4a11.9 11.9 0 0 0 12.6 0l.6.4-2 .9 1.2 1.7a16.6 16.6 0 0 0 5.1-2.6c.5-4.3-.8-8-2.9-11.4ZM8.4 14.2c-1.2 0-2.2-1.1-2.2-2.5s1-2.5 2.2-2.5c1.3 0 2.3 1.2 2.2 2.5 0 1.4-1 2.5-2.2 2.5Zm7.2 0c-1.2 0-2.2-1.1-2.2-2.5s1-2.5 2.2-2.5c1.3 0 2.3 1.2 2.2 2.5 0 1.4-1 2.5-2.2 2.5Z"/></svg>
+        </a>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch appearance">
+          <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <span class="theme-toggle-label">Dark</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-header">
+      <div class="container">
+        <div class="eyebrow">
+          <svg class="eyebrow-step" viewBox="0 0 18 10" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M1 9H5V2H11V9H14V5H17"/></svg>
+          <span>Documentation &middot; <span data-stable-version>latest</span></span>
+        </div>
+        <h1>Getting started</h1>
+        <p class="page-lead">Installation, profiles, persistent and remote sessions, default keyboard shortcuts, building from source, and crash report handling.</p>
+      </div>
+    </section>
+
+    <div class="container">
+      <div class="doc-layout">
+        <aside class="doc-toc" aria-label="Documentation sections">
+          <div class="doc-toc-title">On this page</div>
+          <ul>
+            <li><a href="#install">Install</a></li>
+            <li><a href="#profiles">Profiles &amp; settings</a></li>
+            <li><a href="#sessions">Persistent &amp; remote sessions</a></li>
+            <li><a href="#shortcuts">Keyboard shortcuts</a></li>
+            <li><a href="#build">Build from source</a></li>
+            <li><a href="#crash-reports">Crash reports</a></li>
+            <li><a href="#support">Support</a></li>
+          </ul>
+        </aside>
+
+        <article class="prose">
+          <h2 id="install">Install</h2>
+          <p>Tecolot requires <strong>macOS 15.5 or later</strong>. Release builds are signed and notarized, and use Sparkle for optional automatic updates.</p>
+          <ol>
+            <li>Download the DMG from the <a href="https://github.com/migueldeicaza/tecolot/releases/latest">latest GitHub release</a> (or visit the <a href="../download/">Download page</a>).</li>
+            <li>Open the DMG and drag <code>Tecolot.app</code> to Applications.</li>
+            <li>Launch Tecolot. It opens your default login shell immediately with automatic shell integration for Zsh, Fish, Nushell, Elvish, and compatible Bash sessions.</li>
+          </ol>
+          <p>To test early changes without affecting your main install, download <strong>Tecolot Preview</strong> (<code>Tecolot Preview.app</code>), which keeps its own icon, settings, session directory, and update feed.</p>
+
+          <h2 id="profiles">Profiles &amp; settings</h2>
+          <p>Open <strong>Tecolot &rarr; Settings</strong> (<kbd>&#8984;,</kbd>). The Settings sidebar is searchable and separates application-wide preferences (General, Tabs, Panes, Notifications, Shortcuts, Crash Reports) from profile-specific settings.</p>
+          <ul>
+            <li><strong>Profiles:</strong> Create, duplicate, rename, delete, or import/export profiles as JSON. Each profile configures its shell or custom command, initial directory, environment variables, font and fallback fonts, color theme, cursor, opacity, scrollback, exit action, key mappings, and dynamic window title.</li>
+            <li><strong>Themes:</strong> Press <kbd>&#8963;&#8984;T</kbd> in any terminal window to switch themes on the fly, preview them live, or apply them to the current tab or profile.</li>
+            <li><strong>OSC 8 hyperlinks:</strong> Enabled by default under Settings &rarr; Profiles &rarr; Advanced (<code>linkOsc8</code> in exported profiles). Turning it off ignores OSC 8 sequences while keeping plain URL detection active.</li>
+          </ul>
+
+          <h2 id="sessions">Persistent &amp; remote sessions</h2>
+          <p>Standard tabs launch your shell directly in-process. When you want a shell to survive closing a pane, quitting Tecolot, or losing a network connection, use <strong>File &rarr; Sessions</strong>:</p>
+          <ul>
+            <li><strong>New Persistent Tab</strong> (<kbd>&#8997;&#8984;T</kbd>) starts a local <code>tecolot-sessiond</code> process that keeps running in the background.</li>
+            <li><strong>New Remote Session&hellip;</strong> (<kbd>&#8679;&#8997;&#8984;T</kbd>) connects over SSH. On first connection to a host, Tecolot asks before installing its small helper binary so the remote shell continues running when you disconnect.</li>
+            <li><strong>Attach to Session&hellip;</strong> opens the Session Browser to view, reconnect to, or end running local and remote sessions.</li>
+          </ul>
+
+          <h2 id="shortcuts">Default keyboard shortcuts</h2>
+          <p>Every application shortcut listed below can be changed in <strong>Settings &rarr; Shortcuts</strong>. Profile-level terminal key mappings live in each profile&rsquo;s Keyboard &amp; Mouse settings.</p>
+
+          <div class="table-wrap" style="margin:18px 0 24px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Action</th>
+                  <th class="num">Default shortcut</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td>Command Palette</td><td class="num"><kbd>&#8679;&#8984;P</kbd></td></tr>
+                <tr><td>Activity popover</td><td class="num"><kbd>&#8984;.</kbd></td></tr>
+                <tr><td>Settings</td><td class="num"><kbd>&#8984;,</kbd></td></tr>
+                <tr><td>New Window / New Group</td><td class="num"><kbd>&#8984;N</kbd> / <kbd>&#8679;&#8984;N</kbd></td></tr>
+                <tr><td>Go to Group</td><td class="num"><kbd>&#8984;K</kbd></td></tr>
+                <tr><td>New Tab / Persistent Tab / Remote Session</td><td class="num"><kbd>&#8984;T</kbd> / <kbd>&#8997;&#8984;T</kbd> / <kbd>&#8679;&#8997;&#8984;T</kbd></td></tr>
+                <tr><td>Previous / Next Tab</td><td class="num"><kbd>&#8679;&#8984;[</kbd> / <kbd>&#8679;&#8984;]</kbd></td></tr>
+                <tr><td>Go to Directory</td><td class="num"><kbd>&#8679;&#8984;G</kbd></td></tr>
+                <tr><td>Split Pane Right / Down</td><td class="num"><kbd>&#8984;D</kbd> / <kbd>&#8679;&#8984;D</kbd></td></tr>
+                <tr><td>Select Previous / Next Split</td><td class="num"><kbd>&#8984;[</kbd> / <kbd>&#8984;]</kbd></td></tr>
+                <tr><td>Select Split by Direction</td><td class="num"><kbd>&#8997;&#8984;Arrow</kbd></td></tr>
+                <tr><td>Move Split Divider / Equalize Splits</td><td class="num"><kbd>&#8963;&#8984;Arrow</kbd> / <kbd>&#8963;&#8984;=</kbd></td></tr>
+                <tr><td>Zoom or Restore Split</td><td class="num"><kbd>&#8679;&#8984;&#8617;</kbd></td></tr>
+                <tr><td>Close Pane / Close Tab / Close Window</td><td class="num"><kbd>&#8984;W</kbd> / <kbd>&#8997;&#8984;W</kbd> / <kbd>&#8679;&#8984;W</kbd></td></tr>
+                <tr><td>Toggle Tab Style (Above / Left / Right)</td><td class="num"><kbd>&#8679;&#8984;S</kbd></td></tr>
+                <tr><td>Toggle Sidebar</td><td class="num"><kbd>&#8984;/</kbd></td></tr>
+                <tr><td>Change Theme</td><td class="num"><kbd>&#8963;&#8984;T</kbd></td></tr>
+                <tr><td>Clear to Start</td><td class="num"><kbd>&#8963;&#8984;K</kbd></td></tr>
+                <tr><td>Scroll to Previous / Next Prompt</td><td class="num"><kbd>&#8984;&uarr;</kbd> / <kbd>&#8984;&darr;</kbd></td></tr>
+                <tr><td>Allow Mouse Reporting toggle</td><td class="num"><kbd>&#8984;R</kbd></td></tr>
+                <tr><td>Find / Find Next / Find Previous</td><td class="num"><kbd>&#8984;F</kbd> / <kbd>&#8984;G</kbd> / <kbd>&#8963;&#8984;G</kbd></td></tr>
+                <tr><td>Insert Path (cursor-anchored)</td><td class="num"><kbd>&#8963;&#8984;I</kbd></td></tr>
+                <tr><td>Paste Escaped</td><td class="num"><kbd>&#8963;&#8984;V</kbd></td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2 id="build">Build from source</h2>
+          <p>The known build environment is Xcode 26.x. The first build requires internet access to resolve Swift package dependencies.</p>
+          <pre><code>git clone https://github.com/migueldeicaza/tecolot.git
+cd tecolot
+open Tecolot.xcodeproj</code></pre>
+          <p style="margin-top:16px;">Or build an unsigned Debug app from the command line:</p>
+          <pre><code>xcodebuild -resolvePackageDependencies \
+  -project Tecolot.xcodeproj \
+  -scheme Tecolot
+
+xcodebuild build \
+  -project Tecolot.xcodeproj \
+  -scheme Tecolot \
+  -configuration Debug \
+  -destination 'platform=macOS' \
+  -skipPackagePluginValidation \
+  -derivedDataPath ./build \
+  CODE_SIGNING_ALLOWED=NO
+
+open ./build/Build/Products/Debug/Tecolot.app</code></pre>
+
+          <h2 id="crash-reports">Crash reports</h2>
+          <p>Tecolot does not intercept crashes or send telemetry automatically. When a crash occurs, macOS writes a standard <code>.ips</code> report to <code>~/Library/Logs/DiagnosticReports/</code>. On next launch, Tecolot shows a notice linking to <strong>Settings &rarr; Crash Reports</strong>, where you can choose to:</p>
+          <ul>
+            <li><strong>Submit&hellip;</strong> sends a converted Sentry event containing thread stacks, loaded libraries, and app/macOS versions. Register values, memory contents, and Mac identifiers are excluded, and your home folder path is replaced with <code>~</code>.</li>
+            <li><strong>Export&hellip;</strong> saves the full macOS <code>.ips</code> report locally if you prefer to inspect or share it manually.</li>
+          </ul>
+
+          <h2 id="support">Support</h2>
+          <div class="callout">
+            Found a bug or terminal compatibility issue? <a href="https://github.com/migueldeicaza/tecolot/issues">Open an issue on GitHub</a> with the command, shell, and reproduction steps, or ask in <a href="https://discord.com/invite/rgN3yzHg8G">Discord</a>.
+          </div>
+        </article>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="greca-rule" aria-hidden="true">
+      <svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
+        <defs>
+          <pattern id="greca-footer-docs" width="48" height="12" patternUnits="userSpaceOnUse">
+            <path d="M0 10 H10 V3 H20 V10 H28 V6 H36 V10 H48" fill="none" stroke="currentColor" stroke-width="1.35"/>
+          </pattern>
+        </defs>
+        <rect width="100%" height="12" fill="url(#greca-footer-docs)"/>
+      </svg>
+    </div>
+    <div class="footer-inner">
+      <div>
+        <div class="footer-brand">
+          <img src="../assets/owl-256.png" alt="" width="26" height="26">
+          <span>Tecolot</span>
+        </div>
+        <p class="footer-note">Native macOS terminal built on SwiftTerm, CoreText, and Metal. Named after <em>tecolotl</em> (Nahuatl for owl).</p>
+      </div>
+      <div class="footer-col">
+        <h4>Product</h4>
+        <ul>
+          <li><a href="../features/">Features</a></li>
+          <li><a href="../themes/">141 Themes</a></li>
+          <li><a href="../download/">Download</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Documentation</h4>
+        <ul>
+          <li><a href="./">Getting started</a></li>
+          <li><a href="./#shortcuts">Keyboard shortcuts</a></li>
+          <li><a href="./#build">Build from source</a></li>
+          <li><a href="./#crash-reports">Crash reports</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Project</h4>
+        <ul>
+          <li><a href="https://github.com/migueldeicaza/tecolot">GitHub</a></li>
+          <li><a href="https://github.com/migueldeicaza/tecolot/releases">Releases</a></li>
+          <li><a href="https://github.com/migueldeicaza/tecolot/issues">Issue tracker</a></li>
+          <li><a href="https://discord.com/invite/rgN3yzHg8G">Discord</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>MIT License &middot; macOS 15.5+</span>
+      <span>Built with SwiftTerm</span>
+    </div>
+  </footer>
+
+  <script src="../site.js"></script>
+</body>
+</html>

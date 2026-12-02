@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en" data-root="../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Download — Tecolot</title>
+  <meta name="description" content="Download signed and notarized builds of Tecolot and Tecolot Preview for macOS 15.5 or later.">
+  <link rel="icon" type="image/png" href="../assets/owl-64.png">
+  <script>
+    (function () {
+      var saved = localStorage.getItem("tecolot-site-theme");
+      if (saved === "light" || saved === "dark") {
+        document.documentElement.setAttribute("data-theme", saved);
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="../">
+        <img src="../assets/owl-256.png" alt="" width="28" height="28">
+        <span>Tecolot</span>
+      </a>
+      <nav class="site-nav" aria-label="Main">
+        <a href="../">Overview</a>
+        <a href="../features/">Features</a>
+        <a href="../themes/">Themes</a>
+        <a href="../docs/">Docs</a>
+        <a href="./" aria-current="page">Download</a>
+      </nav>
+      <div class="header-spacer"></div>
+      <div class="header-actions">
+        <a class="icon-btn" href="https://github.com/migueldeicaza/tecolot" aria-label="GitHub repository" title="GitHub">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .7a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.3c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.8-1.3-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2A11.5 11.5 0 0 1 12 6.1c1 0 2 .1 2.9.4 2.3-1.5 3.3-1.2 3.3-1.2.7 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .7Z"/></svg>
+        </a>
+        <a class="icon-btn" href="https://discord.com/invite/rgN3yzHg8G" aria-label="Discord community" title="Discord">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.3 4.4A16.6 16.6 0 0 0 16.2 3l-.5 1.1a15.3 15.3 0 0 0-7.4 0L7.8 3a16.8 16.8 0 0 0-4.1 1.4C1.1 8.3.4 12.1.8 15.8a16.7 16.7 0 0 0 5.1 2.6l1.2-1.7-1.9-.9.5-.4a11.9 11.9 0 0 0 12.6 0l.6.4-2 .9 1.2 1.7a16.6 16.6 0 0 0 5.1-2.6c.5-4.3-.8-8-2.9-11.4ZM8.4 14.2c-1.2 0-2.2-1.1-2.2-2.5s1-2.5 2.2-2.5c1.3 0 2.3 1.2 2.2 2.5 0 1.4-1 2.5-2.2 2.5Zm7.2 0c-1.2 0-2.2-1.1-2.2-2.5s1-2.5 2.2-2.5c1.3 0 2.3 1.2 2.2 2.5 0 1.4-1 2.5-2.2 2.5Z"/></svg>
+        </a>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch appearance">
+          <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <span class="theme-toggle-label">Dark</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-header">
+      <div class="container">
+        <div class="eyebrow">
+          <svg class="eyebrow-step" viewBox="0 0 18 10" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M1 9H5V2H11V9H14V5H17"/></svg>
+          <span>Download</span>
+        </div>
+        <h1>Download Tecolot</h1>
+        <p class="page-lead">Signed and notarized DMG releases for macOS 15.5 or later, published on GitHub Releases with Sparkle update archives and dSYMs.</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="download-grid">
+          <div class="card download-card">
+            <div>
+              <span class="channel-tag">Stable &middot; <span data-stable-version>latest</span></span>
+              <h2>Tecolot</h2>
+              <div class="download-card-meta">macOS 15.5+ &middot; <span data-stable-date>Signed &amp; notarized</span></div>
+              <p>The main release channel. Download the DMG, open it, and drag <code>Tecolot.app</code> to Applications. Subsequent updates are delivered via Sparkle from <code>tecolot.com/appcast.xml</code>.</p>
+            </div>
+            <div class="download-card-actions">
+              <a class="btn btn-primary" href="https://github.com/migueldeicaza/tecolot/releases/latest">Download latest release</a>
+              <a class="btn" data-stable-notes href="https://github.com/migueldeicaza/tecolot/releases/latest">Release notes</a>
+            </div>
+          </div>
+
+          <div class="card download-card">
+            <div>
+              <span class="channel-tag">Preview &middot; <span data-preview-version>prerelease</span></span>
+              <h2>Tecolot Preview</h2>
+              <div class="download-card-meta">macOS 15.5+ &middot; <span data-preview-date>Side-by-side channel</span></div>
+              <p>Early builds packaged as <code>Tecolot Preview.app</code> with a separate icon, settings, session directory, and Sparkle feed (<code>appcast-preview.xml</code>). Installs alongside Stable without replacing it.</p>
+            </div>
+            <div class="download-card-actions">
+              <a class="btn" data-preview-link href="https://github.com/migueldeicaza/tecolot/releases">View preview releases</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-tight section-surface">
+      <div class="container">
+        <div class="section-head">
+          <h2>Recent stable releases</h2>
+          <a href="https://github.com/migueldeicaza/tecolot/releases">All releases on GitHub &rarr;</a>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Version</th>
+                <th>Published</th>
+                <th>Requirement</th>
+                <th class="num">Notes</th>
+              </tr>
+            </thead>
+            <tbody id="release-history-body">
+              <tr>
+                <td colspan="4" style="color:var(--text-muted);">
+                  Release list loads from <code>appcast.xml</code>. See <a href="https://github.com/migueldeicaza/tecolot/releases">GitHub Releases</a> for all versions.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Build from source</h2>
+          <a href="../docs/#build">Full build instructions &rarr;</a>
+        </div>
+        <div class="prose">
+          <p>Tecolot is open source under the MIT license. Clone the repository and open it in Xcode 26.x:</p>
+          <pre><code>git clone https://github.com/migueldeicaza/tecolot.git
+cd tecolot
+open Tecolot.xcodeproj</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="greca-rule" aria-hidden="true">
+      <svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
+        <defs>
+          <pattern id="greca-footer-download" width="48" height="12" patternUnits="userSpaceOnUse">
+            <path d="M0 10 H10 V3 H20 V10 H28 V6 H36 V10 H48" fill="none" stroke="currentColor" stroke-width="1.35"/>
+          </pattern>
+        </defs>
+        <rect width="100%" height="12" fill="url(#greca-footer-download)"/>
+      </svg>
+    </div>
+    <div class="footer-inner">
+      <div>
+        <div class="footer-brand">
+          <img src="../assets/owl-256.png" alt="" width="26" height="26">
+          <span>Tecolot</span>
+        </div>
+        <p class="footer-note">Native macOS terminal built on SwiftTerm, CoreText, and Metal. Named after <em>tecolotl</em> (Nahuatl for owl).</p>
+      </div>
+      <div class="footer-col">
+        <h4>Product</h4>
+        <ul>
+          <li><a href="../features/">Features</a></li>
+          <li><a href="../themes/">141 Themes</a></li>
+          <li><a href="./">Download</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Documentation</h4>
+        <ul>
+          <li><a href="../docs/">Getting started</a></li>
+          <li><a href="../docs/#shortcuts">Keyboard shortcuts</a></li>
+          <li><a href="../docs/#build">Build from source</a></li>
+          <li><a href="../docs/#crash-reports">Crash reports</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Project</h4>
+        <ul>
+          <li><a href="https://github.com/migueldeicaza/tecolot">GitHub</a></li>
+          <li><a href="https://github.com/migueldeicaza/tecolot/releases">Releases</a></li>
+          <li><a href="https://github.com/migueldeicaza/tecolot/issues">Issue tracker</a></li>
+          <li><a href="https://discord.com/invite/rgN3yzHg8G">Discord</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>MIT License &middot; macOS 15.5+</span>
+      <span>Built with SwiftTerm</span>
+    </div>
+  </footer>
+
+  <script src="../site.js"></script>
+</body>
+</html>

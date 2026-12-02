@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en" data-root="../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Features — Tecolot</title>
+  <meta name="description" content="Complete feature reference for Tecolot: tab groups, pane cards, live activity, persistent and remote SSH sessions, Command Palette, Insert Path, 141 themes, and SwiftTerm protocols.">
+  <link rel="icon" type="image/png" href="../assets/owl-64.png">
+  <script>
+    (function () {
+      var saved = localStorage.getItem("tecolot-site-theme");
+      if (saved === "light" || saved === "dark") {
+        document.documentElement.setAttribute("data-theme", saved);
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="../">
+        <img src="../assets/owl-256.png" alt="" width="28" height="28">
+        <span>Tecolot</span>
+      </a>
+      <nav class="site-nav" aria-label="Main">
+        <a href="../">Overview</a>
+        <a href="./" aria-current="page">Features</a>
+        <a href="../themes/">Themes</a>
+        <a href="../docs/">Docs</a>
+        <a href="../download/">Download</a>
+      </nav>
+      <div class="header-spacer"></div>
+      <div class="header-actions">
+        <a class="icon-btn" href="https://github.com/migueldeicaza/tecolot" aria-label="GitHub repository" title="GitHub">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .7a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.3c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.8-1.3-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2A11.5 11.5 0 0 1 12 6.1c1 0 2 .1 2.9.4 2.3-1.5 3.3-1.2 3.3-1.2.7 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .7Z"/></svg>
+        </a>
+        <a class="icon-btn" href="https://discord.com/invite/rgN3yzHg8G" aria-label="Discord community" title="Discord">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.3 4.4A16.6 16.6 0 0 0 16.2 3l-.5 1.1a15.3 15.3 0 0 0-7.4 0L7.8 3a16.8 16.8 0 0 0-4.1 1.4C1.1 8.3.4 12.1.8 15.8a16.7 16.7 0 0 0 5.1 2.6l1.2-1.7-1.9-.9.5-.4a11.9 11.9 0 0 0 12.6 0l.6.4-2 .9 1.2 1.7a16.6 16.6 0 0 0 5.1-2.6c.5-4.3-.8-8-2.9-11.4ZM8.4 14.2c-1.2 0-2.2-1.1-2.2-2.5s1-2.5 2.2-2.5c1.3 0 2.3 1.2 2.2 2.5 0 1.4-1 2.5-2.2 2.5Zm7.2 0c-1.2 0-2.2-1.1-2.2-2.5s1-2.5 2.2-2.5c1.3 0 2.3 1.2 2.2 2.5 0 1.4-1 2.5-2.2 2.5Z"/></svg>
+        </a>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch appearance">
+          <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <span class="theme-toggle-label">Dark</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-header">
+      <div class="container">
+        <div class="eyebrow">
+          <svg class="eyebrow-step" viewBox="0 0 18 10" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M1 9H5V2H11V9H14V5H17"/></svg>
+          <span>Features</span>
+        </div>
+        <h1>Feature overview</h1>
+        <p class="page-lead">What Tecolot actually implements today across workspace management, persistent and remote sessions, keyboard navigation, themes, and terminal emulation.</p>
+      </div>
+    </section>
+
+    <div class="container">
+      <div class="doc-layout">
+        <aside class="doc-toc" aria-label="Feature sections">
+          <div class="doc-toc-title">Sections</div>
+          <ul>
+            <li><a href="#workspace">Tab groups &amp; pane cards</a></li>
+            <li><a href="#activity">Live program activity</a></li>
+            <li><a href="#sessions">Persistent &amp; SSH sessions</a></li>
+            <li><a href="#restoration">Restoration &amp; resume</a></li>
+            <li><a href="#navigation">Palette, Insert Path &amp; keys</a></li>
+            <li><a href="#profiles-themes">Profiles, fonts &amp; themes</a></li>
+            <li><a href="#emulation">Emulation, input &amp; graphics</a></li>
+            <li><a href="#performance">Performance &amp; macOS</a></li>
+          </ul>
+        </aside>
+
+        <div>
+          <section class="feature-group" id="workspace">
+            <h2>Tab groups &amp; pane cards</h2>
+            <p>Organize work across windows, sidebar or top tab strips, and split pane layouts without leaving native macOS chrome.</p>
+            <ul class="feature-list">
+              <li><strong>Three tab bar positions.</strong> Choose Above, Left Side, or Right Side tabs, and cycle with <kbd>&#8679;&#8984;S</kbd>. Hide or show sidebars with <kbd>&#8984;/</kbd>.</li>
+              <li><strong>Named tab groups.</strong> Sidebars list active, background, and saved groups. Filter, collapse, reorder, rename, duplicate, and drag tabs between groups or windows.</li>
+              <li><strong>Background groups.</strong> Closing a window keeps its group available in the background. <strong>Close Group</strong> preserves persistent and remote sessions; <strong>Close Group and End Sessions</strong> terminates them too.</li>
+              <li><strong>Rounded pane cards.</strong> Each pane can display a title bar with running-program brand icons (Claude, Codex, Git, Node, Bun, Python, Ruby, htop, and more) alongside split, zoom, and close controls.</li>
+              <li><strong>Pane layout &amp; backdrop controls.</strong> Pick Comfortable or Compact pane styles, toggle pane headers globally, extend a theme gradient or desktop blur across the window chrome, and configure active-pane highlight color and opacity in Settings &rarr; Panes.</li>
+              <li><strong>Precise split control.</strong> Split right, down, left, or up; move focus by order or direction; resize dividers by one terminal cell (<kbd>&#8963;&#8984;Arrow</kbd>); equalize splits (<kbd>&#8963;&#8984;=</kbd>); or zoom a single pane (<kbd>&#8679;&#8984;&#8617;</kbd>).</li>
+            </ul>
+          </section>
+
+          <section class="feature-group" id="activity">
+            <h2>Live program activity</h2>
+            <p>Monitor long-running builds, tests, and coding agents across foreground and background groups.</p>
+            <ul class="feature-list">
+              <li><strong>Tab icon stacks.</strong> Program tiles follow pane focus order&mdash;up to five in the Above tab fan or three in the sidebar deck.</li>
+              <li><strong>Activity popover (<kbd>&#8984;.</kbd>).</strong> Filterable list grouping panes into Needs attention, Failed, Working, Finished, and Notifications, including background groups, with one-click jump to the pane.</li>
+              <li><strong>Inline progress &amp; badges.</strong> Displays determinate and indeterminate progress bars from OSC 9;4 sequences, unread output dots, and status messages.</li>
+              <li><strong>Bell &amp; Dock attention.</strong> Optional Dock badge and attention requests when a terminal bell fires while Tecolot is inactive.</li>
+            </ul>
+          </section>
+
+          <section class="feature-group" id="sessions">
+            <h2>Persistent &amp; remote SSH sessions</h2>
+            <p>Keep shells alive across window closes, app restarts, and network drops without having to wrap every pane in tmux.</p>
+            <ul class="feature-list">
+              <li><strong>Local persistent sessions.</strong> Open a persistent tab (<kbd>&#8997;&#8984;T</kbd>) or window backed by the bundled <code>tecolot-sessiond</code> helper; the shell stays running when its pane closes or Tecolot quits.</li>
+              <li><strong>Remote SSH sessions.</strong> Open remote sessions (<kbd>&#8679;&#8997;&#8984;T</kbd>) over SSH with shared connections per remote host, host key confirmation, and network/wake reconnection.</li>
+              <li><strong>Optional remote helper install.</strong> When connecting to a host, Tecolot asks before installing its small helper binary so remote shells continue running across disconnects.</li>
+              <li><strong>Session Browser.</strong> List running local and remote sessions, inspect their status, connect to new hosts, and attach or terminate sessions from one window.</li>
+            </ul>
+          </section>
+
+          <section class="feature-group" id="restoration">
+            <h2>Session restoration &amp; program resume</h2>
+            <p>Pick up where you left off after quitting or restarting macOS.</p>
+            <ul class="feature-list">
+              <li><strong>Restorable window groups.</strong> Restores named groups, window positions and sizes, selected tabs, profiles, working directories, and theme overrides.</li>
+              <li><strong>Scrollback snapshots.</strong> Saves and restores terminal text up to a configurable row limit, or save individual sessions as documents.</li>
+              <li><strong>OSC 7577 program resume.</strong> Supports resuming programs that advertise resume state across local, persistent, and remote panes.</li>
+              <li><strong>Safe resume policy.</strong> Choose Off, Ask (shows a confirmation banner), or Automatic for explicitly trusted programs, with root/elevated execution disallowed by default.</li>
+            </ul>
+          </section>
+
+          <section class="feature-group" id="navigation">
+            <h2>Command Palette, Insert Path &amp; shortcuts</h2>
+            <p>Fast keyboard workflows across commands, directories, file paths, and customizable bindings.</p>
+            <ul class="feature-list">
+              <li><strong>Command Palette (<kbd>&#8679;&#8984;P</kbd>).</strong> Fuzzy-search commands, open groups, tabs, and Settings pages, with MRU ordering and drill-down scopes.</li>
+              <li><strong>Insert Path (<kbd>&#8963;&#8984;I</kbd>).</strong> Floating file and folder browser anchored directly to the terminal cursor; inserts properly shell-escaped paths into the active command line.</li>
+              <li><strong>Go to Group &amp; Go to Directory.</strong> Switch groups with <kbd>&#8984;K</kbd> or jump directories with <kbd>&#8679;&#8984;G</kbd>.</li>
+              <li><strong>Semantic prompt jumping.</strong> Jump to the previous or next shell prompt using <kbd>&#8984;&uarr;</kbd> and <kbd>&#8984;&darr;</kbd> via OSC 133 markers.</li>
+              <li><strong>Customizable shortcuts.</strong> Rebind any application command in Settings &rarr; Shortcuts, plus per-profile terminal key mappings that send text, escape sequences, or scroll actions.</li>
+              <li><strong>Paste escaped.</strong> Paste clipboard text as a single shell-escaped argument with <kbd>&#8963;&#8984;V</kbd>.</li>
+            </ul>
+          </section>
+
+          <section class="feature-group" id="profiles-themes">
+            <h2>Profiles, fonts &amp; 141 themes</h2>
+            <p>Visual configuration in searchable macOS Settings, with JSON import and export.</p>
+            <ul class="feature-list">
+              <li><strong>Visual profiles.</strong> Create, duplicate, rename, import/export as JSON, and apply profiles live to running terminals. Control shell/command, working directory, environment overrides, scrollback, exit behavior, close confirmation, bell, opacity, and dynamic title templates.</li>
+              <li><strong>141 bundled themes.</strong> Browse in four views&mdash;Strips (default), Grid, 2D color map, and 3D color space (<kbd>&#8963;&#8984;T</kbd>). Sort by name, contrast, ANSI color fidelity, or similarity, and preview live before applying.</li>
+              <li><strong>Import &amp; edit themes.</strong> Import iTerm2 <code>.itermcolors</code> and JSON theme files, or duplicate any theme and edit foreground, background, cursor, selection, and all 16 ANSI colors.</li>
+              <li><strong>Fonts &amp; symbol fallbacks.</strong> Use any monospaced font with advanced font settings, custom fallback fonts, and a built-in Nerd Font Symbols fallback when a glyph is missing.</li>
+            </ul>
+          </section>
+
+          <section class="feature-group" id="emulation">
+            <h2>Terminal emulation, input &amp; graphics</h2>
+            <p>Powered by SwiftTerm for broad standards compliance without a plugin layer.</p>
+            <ul class="feature-list">
+              <li><strong>VT100 / Xterm / VT500.</strong> Normal and alternate screens, scrolling regions, horizontal margins, tab stops, synchronized output, focus reports, bracketed paste, built-in terminfo, <code>XTGETTCAP</code>, and <code>TERM_FEATURES</code>.</li>
+              <li><strong>Unicode 18 &amp; BiDi text.</strong> Emoji, combining characters, grapheme clusters, Unicode 18 width data, box-drawing and Powerline glyphs, and contextual Arabic and Hebrew bidirectional rendering.</li>
+              <li><strong>Color &amp; text styles.</strong> 16 ANSI, 256-color, and 24-bit TrueColor; bold (optional bright ANSI), italic, underline, strikethrough, faint, blink, and inverse.</li>
+              <li><strong>Keyboard &amp; mouse protocols.</strong> Kitty keyboard protocol, Option-as-Meta, configurable Backspace, X10/SGR/UTF-8/URxvt mouse reporting, DECSET 1007 alternate scroll, and quick mouse-reporting toggle (<kbd>&#8984;R</kbd>) for local selection.</li>
+              <li><strong>Inline graphics.</strong> Sixel, iTerm2, and Kitty graphics protocols (PNG, JPEG, raw RGB/RGBA, chunks, placements, crops, layers, animation, and Unicode placeholders, with cache limits and local-file restrictions).</li>
+              <li><strong>Links, clipboard &amp; shell integration.</strong> OSC 8 hyperlinks (configurable per profile), URL detection, OSC 52 clipboard, OSC 133 semantic prompts, and automatic shell integration for Zsh, Fish, Nushell, Elvish, and Bash.</li>
+            </ul>
+          </section>
+
+          <section class="feature-group" id="performance">
+            <h2>Performance, macOS integration &amp; reliability</h2>
+            <p>Built natively in Swift for macOS 15.5 and later.</p>
+            <ul class="feature-list">
+              <li><strong>Metal &amp; Core Graphics.</strong> Metal terminal rendering by default with a Core Graphics fallback, coalesced screen updates, and reduced work for hidden, occluded, or minimized windows.</li>
+              <li><strong>macOS integration.</strong> Searchable Settings window, native Find bar, Force Touch Quick Look, Print, buffer/selection export, Secure Keyboard Entry, AppleScript, and App Shortcuts.</li>
+              <li><strong>Crash reports &amp; recovery.</strong> Opt-in crash report viewer in Settings (never sent automatically; home directory paths redacted before submission), plus damaged-settings detection with backup restore.</li>
+              <li><strong>Stable &amp; Preview updates.</strong> Signed and notarized releases with Sparkle auto-updates, plus a side-by-side <code>Tecolot Preview.app</code> channel.</li>
+            </ul>
+
+            <h3 style="margin-top:28px;margin-bottom:12px;font-size:16.5px;">vtebench throughput table (2026-11-18)</h3>
+            <p style="margin:0 0 14px;font-size:14px;color:var(--text-muted);">Mac Studio (M3 Ultra), macOS 27.2.1, 100&times;37 cells, SF Mono 13 pt, median of three 3-second runs. Mean time per &ge;1 MiB sample in milliseconds; lower is better. SwiftTerm column is Release MacTerminal (same engine and Metal renderer as Tecolot) vs. Ghostty 1.4.1 tip.</p>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Workload</th>
+                    <th class="num">SwiftTerm (ms)</th>
+                    <th class="num">Ghostty (ms)</th>
+                    <th class="num">SwiftTerm / Ghostty</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>cursor_motion</code></td><td class="num">6.0</td><td class="num">5.8</td><td class="num">1.02</td></tr>
+                  <tr><td><code>dense_cells</code></td><td class="num">4.8</td><td class="num">4.9</td><td class="num">0.99</td></tr>
+                  <tr><td><code>light_cells</code></td><td class="num">3.2</td><td class="num">3.2</td><td class="num">1.01</td></tr>
+                  <tr><td><code>medium_cells</code></td><td class="num">5.2</td><td class="num">5.2</td><td class="num">1.00</td></tr>
+                  <tr><td><code>scrolling</code></td><td class="num">11.4</td><td class="num">13.3</td><td class="num">0.86</td></tr>
+                  <tr><td><code>scrolling_bottom_region</code></td><td class="num">14.9</td><td class="num">13.0</td><td class="num">1.15</td></tr>
+                  <tr><td><code>scrolling_bottom_small_region</code></td><td class="num">14.0</td><td class="num">12.1</td><td class="num">1.16</td></tr>
+                  <tr><td><code>scrolling_fullscreen</code></td><td class="num">3.6</td><td class="num">5.9</td><td class="num">0.61</td></tr>
+                  <tr><td><code>scrolling_top_region</code></td><td class="num">14.4</td><td class="num">12.6</td><td class="num">1.14</td></tr>
+                  <tr><td><code>scrolling_top_small_region</code></td><td class="num">14.0</td><td class="num">12.0</td><td class="num">1.16</td></tr>
+                  <tr><td><code>sync_medium_cells</code></td><td class="num">5.4</td><td class="num">5.4</td><td class="num">1.00</td></tr>
+                  <tr><td><code>unicode</code></td><td class="num">4.0</td><td class="num">3.7</td><td class="num">1.07</td></tr>
+                  <tr class="summary-row"><td>Sum</td><td class="num">101.0</td><td class="num">97.2</td><td class="num">1.04</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="greca-rule" aria-hidden="true">
+      <svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
+        <defs>
+          <pattern id="greca-footer-features" width="48" height="12" patternUnits="userSpaceOnUse">
+            <path d="M0 10 H10 V3 H20 V10 H28 V6 H36 V10 H48" fill="none" stroke="currentColor" stroke-width="1.35"/>
+          </pattern>
+        </defs>
+        <rect width="100%" height="12" fill="url(#greca-footer-features)"/>
+      </svg>
+    </div>
+    <div class="footer-inner">
+      <div>
+        <div class="footer-brand">
+          <img src="../assets/owl-256.png" alt="" width="26" height="26">
+          <span>Tecolot</span>
+        </div>
+        <p class="footer-note">Native macOS terminal built on SwiftTerm, CoreText, and Metal. Named after <em>tecolotl</em> (Nahuatl for owl).</p>
+      </div>
+      <div class="footer-col">
+        <h4>Product</h4>
+        <ul>
+          <li><a href="./">Features</a></li>
+          <li><a href="../themes/">141 Themes</a></li>
+          <li><a href="../download/">Download</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Documentation</h4>
+        <ul>
+          <li><a href="../docs/">Getting started</a></li>
+          <li><a href="../docs/#shortcuts">Keyboard shortcuts</a></li>
+          <li><a href="../docs/#build">Build from source</a></li>
+          <li><a href="../docs/#crash-reports">Crash reports</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Project</h4>
+        <ul>
+          <li><a href="https://github.com/migueldeicaza/tecolot">GitHub</a></li>
+          <li><a href="https://github.com/migueldeicaza/tecolot/releases">Releases</a></li>
+          <li><a href="https://github.com/migueldeicaza/tecolot/issues">Issue tracker</a></li>
+          <li><a href="https://discord.com/invite/rgN3yzHg8G">Discord</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>MIT License &middot; macOS 15.5+</span>
+      <span>Built with SwiftTerm</span>
+    </div>
+  </footer>
+
+  <script src="../site.js"></script>
+</body>
+</html>
