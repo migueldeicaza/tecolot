@@ -912,7 +912,7 @@ tr.summary-row td {
   font-weight: 600;
 }
 
-/* Theme sample cards (Home) & interactive browser (Themes page) */
+/* Baseline theme sample cards (Home) */
 
 .theme-strip-grid {
   display: grid;
@@ -920,109 +920,13 @@ tr.summary-row td {
   gap: 14px;
 }
 
-.theme-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 20px;
-}
-
-.search-input {
-  flex: 1 1 240px;
-  min-width: 200px;
-  padding: 9px 12px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 14.5px;
-}
-
-.segmented {
-  display: inline-flex;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  background: var(--surface);
-}
-
-.segmented button {
-  appearance: none;
-  border: 0;
-  border-right: 1px solid var(--border);
-  background: transparent;
-  color: var(--text-muted);
-  padding: 8px 13px;
-  font-family: inherit;
-  font-size: 13.5px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.segmented button:last-child {
-  border-right: 0;
-}
-
-.segmented button[aria-pressed="true"] {
-  background: var(--accent-soft);
-  color: var(--text);
-  font-weight: 600;
-}
-
-.sort-select {
-  padding: 8px 12px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 13.5px;
-}
-
-.theme-count {
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  color: var(--text-faint);
-  margin-left: auto;
-}
-
-.themes-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 24px;
-  align-items: start;
-}
-
-.theme-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
 .theme-card {
-  appearance: none;
-  text-align: left;
   width: 100%;
-  padding: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
   overflow: hidden;
-  cursor: pointer;
-  color: inherit;
-  font-family: inherit;
-  transition: border-color 0.12s ease, transform 0.12s ease;
-}
-
-.theme-card:hover {
-  border-color: var(--border-strong);
-}
-
-.theme-card[aria-selected="true"] {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  box-shadow: var(--shadow-sm);
 }
 
 .theme-preview-mini {
@@ -1066,82 +970,6 @@ tr.summary-row td {
 
 .theme-swatches-mini span {
   flex: 1;
-}
-
-.theme-inspector {
-  position: sticky;
-  top: 76px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  overflow: hidden;
-  box-shadow: var(--shadow-sm);
-}
-
-.inspector-terminal {
-  padding: 18px 16px;
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  line-height: 1.65;
-  overflow-x: auto;
-}
-
-.inspector-body {
-  padding: 16px;
-  border-top: 1px solid var(--border);
-}
-
-.inspector-title {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 650;
-}
-
-.inspector-stats {
-  margin-top: 6px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text-faint);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-}
-
-.swatch-grid {
-  margin-top: 14px;
-  display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 5px;
-}
-
-.swatch {
-  height: 22px;
-  border-radius: 4px;
-  border: 1px solid rgba(128, 128, 128, 0.28);
-}
-
-.core-colors {
-  margin-top: 14px;
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-}
-
-.core-color-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--text-muted);
-}
-
-.core-color-dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
-  border: 1px solid rgba(128, 128, 128, 0.35);
-  flex-shrink: 0;
 }
 
 /* Download cards */
@@ -1306,16 +1134,6 @@ tr.summary-row td {
   .theme-strip-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .themes-layout {
-    grid-template-columns: 1fr;
-  }
-  .theme-inspector {
-    position: static;
-    order: -1;
-  }
-  .theme-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .doc-layout {
     grid-template-columns: 1fr;
     gap: 28px;
@@ -1370,7 +1188,6 @@ tr.summary-row td {
   .feature-list,
   .download-grid,
   .theme-strip-grid,
-  .theme-grid,
   .footer-inner {
     grid-template-columns: 1fr;
   }

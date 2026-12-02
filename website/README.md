@@ -7,26 +7,16 @@ custom domain lives in the repository Pages settings.
 
 `public/` holds the complete static site and is uploaded without a build step:
 
-- `index.html` — Overview, throughput benchmark (`vtebench`), theme preview, and install links. Legacy `#features`, `#themes`, `#docs`, and `#download` URLs redirect automatically to their corresponding directories.
+- `index.html` — Overview, throughput benchmark (`vtebench`), baseline theme samples, and install links. Legacy `#features`, `#docs`, and `#download` URLs redirect automatically to their corresponding directories, and `#themes` scrolls to the themes section.
 - `features/index.html` — Feature overview and full `vtebench` table.
-- `themes/index.html` — Interactive browser for all 141 bundled themes loaded from `assets/themes.json`.
 - `docs/index.html` — Getting started, persistent/remote sessions, default keyboard shortcuts, build instructions, and crash reports.
 - `download/index.html` — Stable and Preview channels plus recent releases loaded from `appcast.xml`.
-- `style.css` and `site.js` — Shared light/dark styles (system fonts, zero external CDN dependencies) and lightweight client-side scripts.
+- `style.css` and `site.js` — Shared light/dark styles (system fonts, zero external CDN dependencies) and lightweight client-side scripts for the appearance toggle and Sparkle feed loading.
 
-Serve `website/public` through HTTP for local development (needed for `fetch()` on `appcast.xml` and `assets/themes.json`):
+Serve `website/public` through HTTP for local development (needed for `fetch()` on `appcast.xml` and `appcast-preview.xml`):
 
 ```sh
 python3 -m http.server 8000 --directory website/public
-```
-
-## Updating bundled theme data
-
-`public/assets/themes.json` is generated from `Tecolot/Profiles/Resources/Themes/*.json`.
-If bundled themes are added, removed, or edited, regenerate the website index:
-
-```sh
-python3 scripts/export-site-themes.py
 ```
 
 ## Adding app screenshots

@@ -19,7 +19,6 @@
       var hash = window.location.hash.replace(/^#/, "");
       var routes = {
         features: "./features/",
-        themes: "./themes/",
         docs: "./docs/",
         download: "./download/"
       };
@@ -40,7 +39,6 @@
       <nav class="site-nav" aria-label="Main">
         <a href="./" aria-current="page">Overview</a>
         <a href="./features/">Features</a>
-        <a href="./themes/">Themes</a>
         <a href="./docs/">Docs</a>
         <a href="./download/">Download</a>
       </nav>
@@ -181,14 +179,94 @@
       </div>
     </section>
 
-    <section class="section">
+    <section class="section" id="themes">
       <div class="container">
         <div class="section-head">
           <h2>141 bundled themes</h2>
-          <a href="./themes/">Browse all 141 themes &rarr;</a>
+          <a href="./features/#profiles-themes">Theme browser details &rarr;</a>
         </div>
-        <p class="section-intro">Every copy of Tecolot ships with 109 dark and 32 light color schemes, plus support for importing iTerm2 <code>.itermcolors</code> and JSON themes, live per-tab overrides, and a built-in palette editor.</p>
-        <div id="home-theme-strip" class="theme-strip-grid"></div>
+        <p class="section-intro">Every copy of Tecolot ships with 109 dark and 32 light color schemes. Press <kbd>&#8963;&#8984;T</kbd> inside the app to explore them in Strips, Grid, 2D color map, or 3D color space, import iTerm2 <code>.itermcolors</code> or JSON themes, apply live per-tab overrides, or duplicate and edit any palette.</p>
+        <div class="theme-strip-grid">
+          <div class="theme-card">
+            <div class="theme-preview-mini" style="background:#011627;color:#d6deeb">
+              <div><span style="color:#82aaff">~/src/tecolot</span> <span style="color:#22da6e">main</span></div>
+              <div><span style="color:#21c7a8">$</span> git status -sb</div>
+              <div><span style="color:#addb67">M</span> TerminalSessionView.swift</div>
+            </div>
+            <div class="theme-swatches-mini">
+              <span style="background:#ef5350"></span>
+              <span style="background:#22da6e"></span>
+              <span style="background:#addb67"></span>
+              <span style="background:#82aaff"></span>
+              <span style="background:#c792ea"></span>
+              <span style="background:#21c7a8"></span>
+            </div>
+            <div class="theme-card-foot">
+              <span class="theme-card-name">Night Owl</span>
+              <span class="theme-card-meta">dark</span>
+            </div>
+          </div>
+
+          <div class="theme-card">
+            <div class="theme-preview-mini" style="background:#1e1e2e;color:#cdd6f4">
+              <div><span style="color:#89b4fa">~/src/tecolot</span> <span style="color:#a6e3a1">main</span></div>
+              <div><span style="color:#94e2d5">$</span> git status -sb</div>
+              <div><span style="color:#f9e2af">M</span> TerminalSessionView.swift</div>
+            </div>
+            <div class="theme-swatches-mini">
+              <span style="background:#f38ba8"></span>
+              <span style="background:#a6e3a1"></span>
+              <span style="background:#f9e2af"></span>
+              <span style="background:#89b4fa"></span>
+              <span style="background:#f5c2e7"></span>
+              <span style="background:#94e2d5"></span>
+            </div>
+            <div class="theme-card-foot">
+              <span class="theme-card-name">Catppuccin Mocha</span>
+              <span class="theme-card-meta">dark</span>
+            </div>
+          </div>
+
+          <div class="theme-card">
+            <div class="theme-preview-mini" style="background:#282828;color:#ebdbb2">
+              <div><span style="color:#458588">~/src/tecolot</span> <span style="color:#98971a">main</span></div>
+              <div><span style="color:#689d6a">$</span> git status -sb</div>
+              <div><span style="color:#d79921">M</span> TerminalSessionView.swift</div>
+            </div>
+            <div class="theme-swatches-mini">
+              <span style="background:#cc241d"></span>
+              <span style="background:#98971a"></span>
+              <span style="background:#d79921"></span>
+              <span style="background:#458588"></span>
+              <span style="background:#b16286"></span>
+              <span style="background:#689d6a"></span>
+            </div>
+            <div class="theme-card-foot">
+              <span class="theme-card-name">Gruvbox Dark</span>
+              <span class="theme-card-meta">dark</span>
+            </div>
+          </div>
+
+          <div class="theme-card">
+            <div class="theme-preview-mini" style="background:#feffff;color:#000000">
+              <div><span style="color:#0869cb">~/src/tecolot</span> <span style="color:#26a439">main</span></div>
+              <div><span style="color:#479ec2">$</span> git status -sb</div>
+              <div><span style="color:#cdac08">M</span> TerminalSessionView.swift</div>
+            </div>
+            <div class="theme-swatches-mini">
+              <span style="background:#cc372e"></span>
+              <span style="background:#26a439"></span>
+              <span style="background:#cdac08"></span>
+              <span style="background:#0869cb"></span>
+              <span style="background:#9647bf"></span>
+              <span style="background:#479ec2"></span>
+            </div>
+            <div class="theme-card-foot">
+              <span class="theme-card-name">Apple System Colors Light</span>
+              <span class="theme-card-meta">light</span>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -274,7 +352,7 @@
         <h4>Product</h4>
         <ul>
           <li><a href="./features/">Features</a></li>
-          <li><a href="./themes/">141 Themes</a></li>
+          <li><a href="./#themes">Themes</a></li>
           <li><a href="./download/">Download</a></li>
         </ul>
       </div>
