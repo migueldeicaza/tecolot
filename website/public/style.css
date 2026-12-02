@@ -448,6 +448,25 @@ kbd {
   color: var(--text);
 }
 
+.hero-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 18px;
+  row-gap: 4px;
+}
+
+.hero-etymology {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.hero-etymology em {
+  color: var(--text);
+}
+
 .hero-lead,
 .page-lead {
   margin: 14px 0 0;
