@@ -41,7 +41,7 @@ did not have the time to build the configuration settings that I had
 come to love in Apple's Terminal.app.
 
 Then one day my friend Sergi told me "You have to try Warp!" not
-having any idea that had written SwiftTerm.  I was already familiar
+having any idea that I had written SwiftTerm.  I was already familiar
 with Warp, but it is not really my thing for assorted reasons.  So I
 put together Tecolot, bringing some features from Terminal.app that I
 really wanted, and some that despite not wanting, I knew from years of
