@@ -3,11 +3,14 @@ import QuartzCore
 import Observation
 
 /// The all-groups outline shares tab content and status drawing with the Above strip.
-final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate, NSDraggingSource {
+final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate {
     var usesSharedBackdrop = false
     weak var controller: TerminalWindowController?
     let outline = SidebarOutlineView()
     let scroll = NSScrollView()
+    let placeholderOverlay = SidebarDragOverlayView(clipsToBounds: true)
+    let dragOverlay = SidebarDragOverlayView(clipsToBounds: false)
+    lazy var dragCoordinator = SidebarTabDragCoordinator(sidebar: self)
     let toggle = ChromeIconButton(treatment: .window)
     let activity = ChromeIconButton(treatment: .window)
     let commandPalette = ChromeIconButton(treatment: .window)
@@ -32,14 +35,17 @@ final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDel
     private var textSizeObserver: DefaultsValueObserver<CGFloat>?
     private var hints = false
     private var reloading = false
+    private var pendingReloadAfterDrag = false
+    private var hoverSuppressed = false
+    private var dropHighlightedGroupID: UUID?
     private var observationGeneration = 0
     private var structure: [[UUID]] = []
     private var filterShown = false
-    private var draggedTab: TerminalTab?
-    private var dragCancelled = false
-    private var escapeMonitor: Any?
     private var terminalTheme: TerminalTheme?
     private var opacity = 1.0
+    var currentTheme: TerminalTheme? {
+        terminalTheme
+    }
     override var isFlipped: Bool {
         true
     }
@@ -65,9 +71,9 @@ final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDel
         outline.focusRingType = .none
         outline.dataSource = self
         outline.delegate = self
+        outline.sidebar = self
         outline.setAccessibilityLabel("Groups and tabs")
         outline.registerForDraggedTypes([TabDropPayload.pasteboardType])
-        outline.setDraggingSourceOperationMask(.move, forLocal: true)
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
         scroll.contentInsets = .init()
@@ -89,7 +95,7 @@ final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDel
         theme.fallbackAnchorView = overflow
         updateShortcutToolTips()
         activity.addSubview(activityBadge)
-        for view in [scroll, toggle, activity, commandPalette, theme, zoom, add, overflow, filterButton, newGroup, filter] {
+        for view in [scroll, placeholderOverlay, dragOverlay, toggle, activity, commandPalette, theme, zoom, add, overflow, filterButton, newGroup, filter] {
             addSubview(view)
         }
         for name in [
@@ -114,6 +120,7 @@ final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDel
                     } else if note.name == NSView.boundsDidChangeNotification {
                         if note.object as? NSClipView === self.scroll.contentView {
                             self.updateDrawingVisibility()
+                            self.dragCoordinator.handleScrollBoundsDidChange()
                         }
                     } else {
                         self.reload()
@@ -153,9 +160,6 @@ final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDel
         }
         if let flagsMonitor {
             NSEvent.removeMonitor(flagsMonitor)
-        }
-        if let escapeMonitor {
-            NSEvent.removeMonitor(escapeMonitor)
         }
         hintsTask?.cancel()
     }
@@ -201,6 +205,14 @@ final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDel
     func reload() {
         guard let controller, !reloading else {
             return
+        }
+        if dragCoordinator.isActive {
+            if !dragCoordinator.draggedTabStillExists() {
+                dragCoordinator.cancel(animated: false)
+            } else {
+                pendingReloadAfterDrag = true
+                return
+            }
         }
         reloading = true
         defer {
@@ -281,18 +293,24 @@ final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDel
                 outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             }
         }
-        let chrome = TabStripChrome(theme: terminalTheme, opacity: opacity, key: window?.isKeyWindow == true, appearance: effectiveAppearance)
+        let chrome = currentChrome()
         layer?.backgroundColor = usesSharedBackdrop ? nil : chrome.bar.cgColor
         for cell in cells.values {
+            let tabGroup = group(for: cell.tab)
+            let presence = windowPresence(for: cell.tab, in: tabGroup)
             cell.configure(
-                selected: controller.group === group(for: cell.tab) && cell.tab.id == controller.group.selection,
+                selected: controller.group === tabGroup && cell.tab.id == controller.group.selection,
                 key: window?.isKeyWindow == true,
                 chrome: chrome,
-                preferences: TabStripPreferences()
+                preferences: TabStripPreferences(),
+                windowPresence: presence
             )
-            if let group = group(for: cell.tab), let owner = controller.manager.window(showing: group), owner.id != controller.id {
+            if case .otherWindow = presence {
                 cell.toolTip = "Shown in another window"
+            } else {
+                cell.toolTip = cell.tab.title
             }
+            cell.isHoverSuppressed = hoverSuppressed
             cell.setHint(hints ? number(for: cell.tab) : nil)
         }
         let pane = controller.group.selectedTab?.loadedWorkspace?.focusedController
@@ -322,6 +340,7 @@ final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDel
             for group in controller.manager.groups {
                 _ = group.name
                 _ = group.isCollapsed
+                _ = group.selection
                 for tab in group.tabs {
                     _ = tab.title
                     _ = tab.isMuted
@@ -339,6 +358,32 @@ final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDel
                 self.reload()
             }
         }
+    }
+
+    func currentChrome() -> TabStripChrome {
+        TabStripChrome(
+            theme: terminalTheme,
+            opacity: opacity,
+            key: window?.isKeyWindow == true,
+            appearance: effectiveAppearance
+        )
+    }
+
+    func windowPresence(for tab: TerminalTab, in tabGroup: TerminalTabGroup?) -> TabItemView.WindowPresence {
+        guard let controller, let tabGroup else {
+            return .background
+        }
+        if tabGroup === controller.group {
+            return .current
+        }
+        if let owner = controller.manager.window(showing: tabGroup), owner.id != controller.id {
+            return .otherWindow(isSelectedThere: tabGroup.selection == tab.id)
+        }
+        return .background
+    }
+
+    func outlineItemID(at row: Int) -> UUID? {
+        outlineID(at: row)
     }
 
     private func outlineID(at row: Int) -> UUID? {
@@ -416,6 +461,8 @@ final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDel
         let filterHeight: CGFloat = filterShown ? 30 : 0
         filter.frame = NSRect(x: 10, y: 40, width: max(0, bounds.width - 20), height: 24)
         scroll.frame = NSRect(x: 0, y: 38 + filterHeight, width: bounds.width, height: max(0, bounds.height - 76 - filterHeight))
+        placeholderOverlay.frame = scroll.frame
+        dragOverlay.frame = scroll.frame
         let width = max(0, scroll.contentSize.width)
         outline.tableColumns.first?.width = width
         outline.setFrameSize(NSSize(width: width, height: outline.frame.height))
@@ -670,6 +717,8 @@ final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDel
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         if let group = item as? TerminalTabGroup {
             let header = SidebarGroupHeader(group: group, sidebar: self)
+            header.isHoverSuppressed = hoverSuppressed
+            header.setDropHighlighted(dropHighlightedGroupID == group.id, chrome: currentChrome())
             header.toolTip = controller?.manager.window(showing: group).map {
                 $0.id != controller?.id ? "Shown in another window" : group.name
             } ?? group.name
@@ -683,14 +732,26 @@ final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDel
         cell.sidebar = self
         cell.showDivider(false)
         cell.setAccessibilityRole(.cell)
-        cell.configure(selected: controller?.group.selection == tab.id)
-        cell.toolTip = group(for: tab).flatMap {
-            controller?.manager.window(showing: $0)
-        }.map {
-            $0.id != controller?.id ? "Shown in another window" : tab.title
-        } ?? tab.title
+        cell.isHoverSuppressed = hoverSuppressed
+        let tabGroup = group(for: tab)
+        let presence = windowPresence(for: tab, in: tabGroup)
+        cell.configure(
+            selected: controller?.group === tabGroup && controller?.group.selection == tab.id,
+            key: window?.isKeyWindow == true,
+            chrome: currentChrome(),
+            preferences: TabStripPreferences(),
+            windowPresence: presence
+        )
+        if case .otherWindow = presence {
+            cell.toolTip = "Shown in another window"
+        } else {
+            cell.toolTip = tab.title
+        }
         cell.setHint(hints ? number(for: tab) : nil)
         return cell
+    }
+    func outlineView(_ outlineView: NSOutlineView, didAdd rowView: NSTableRowView, forRow row: Int) {
+        dragCoordinator.applyCurrentDisplacement(to: rowView, forRow: row)
     }
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard !reloading, let tab = outline.item(atRow: outline.selectedRow) as? TerminalTab else {
@@ -711,59 +772,59 @@ final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDel
         controller?.manager.setCollapsed(collapsed, group: group)
     }
 
-    /// Custom cell drags and native outline drops use the same private payload as the strip.
-    func beginDrag(tab: TerminalTab, cell: TabItemView, event: NSEvent) {
-        guard let group = group(for: tab), let data = TabDropPayload(groupID: group.id, tabID: tab.id).data else {
+    // MARK: - Interactive & External Tab Dragging
+
+    func beginInteractiveDrag(tab: TerminalTab, cell: TabItemView, downEvent: NSEvent, currentEvent: NSEvent) {
+        dragCoordinator.beginDrag(tab: tab, cell: cell, downEvent: downEvent, currentEvent: currentEvent)
+    }
+
+    func beginGroupDrag(group: TerminalTabGroup, header: SidebarGroupHeader, downEvent: NSEvent, currentEvent: NSEvent) {
+        dragCoordinator.beginGroupDrag(group: group, header: header, downEvent: downEvent, currentEvent: currentEvent)
+    }
+
+    func setCellAlpha(_ alpha: CGFloat, for tabID: UUID) {
+        cells[tabID]?.alphaValue = alpha
+    }
+
+    func restoreCellOpacity(for tabID: UUID) {
+        cells[tabID]?.alphaValue = 1
+    }
+
+    func setHoverSuppressed(_ suppressed: Bool) {
+        guard hoverSuppressed != suppressed else {
             return
         }
-        let writer = NSPasteboardItem()
-        writer.setData(data, forType: TabDropPayload.pasteboardType)
-        let item = NSDraggingItem(pasteboardWriter: writer)
-        let image = NSImage(data: cell.dataWithPDF(inside: cell.bounds)) ?? NSImage(size: cell.bounds.size)
-        item.setDraggingFrame(cell.bounds, contents: image)
-        draggedTab = tab
-        dragCancelled = false
-        cell.alphaValue = 0.25
-        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53 {
-                self?.dragCancelled = true
-            }
-            return event
+        hoverSuppressed = suppressed
+        for cell in cells.values {
+            cell.isHoverSuppressed = suppressed
         }
-        cell.beginDraggingSession(with: [item], event: event, source: self)
-    }
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .withinApplication ? .move : []
-    }
-    func ignoreModifierKeys(for session: NSDraggingSession) -> Bool {
-        true
-    }
-    func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
-        defer {
-            (window as? TerminalWindow)?.finishTabPointerGesture()
-            if let tab = draggedTab {
-                cells[tab.id]?.alphaValue = 1
-            }
-            draggedTab = nil
-            if let escapeMonitor {
-                NSEvent.removeMonitor(escapeMonitor)
-                self.escapeMonitor = nil
+        for row in 0..<outline.numberOfRows {
+            if let header = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarGroupHeader {
+                header.isHoverSuppressed = suppressed
             }
         }
-        guard
-            operation.isEmpty, !dragCancelled, NSEvent.pressedMouseButtons == 0,
-            let controller, let tab = draggedTab, let source = group(for: tab) else {
-            return
-        }
-        if let window, bounds.insetBy(dx: -12, dy: -12).contains(convert(window.convertPoint(fromScreen: point), from: nil)) {
-            return
-        }
-        if let owner = controller.manager.moveToNewWindow(tab, from: source, activate: false) as? TerminalWindowController {
-            owner.window?.setFrameTopLeftPoint(point)
-            owner.window?.orderFront(nil)
+    }
+
+    func setDropHighlightedGroup(_ groupID: UUID?) {
+        dropHighlightedGroupID = groupID
+        let chrome = currentChrome()
+        for row in 0..<outline.numberOfRows {
+            if let header = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarGroupHeader {
+                header.setDropHighlighted(header.group.id == groupID, chrome: chrome)
+            }
         }
     }
-    private func resolve(_ info: any NSDraggingInfo) -> (TerminalTabGroup, TerminalTab)? {
+
+    func finishDragLifecycle() {
+        let shouldReload = pendingReloadAfterDrag
+        pendingReloadAfterDrag = false
+        if shouldReload {
+            reload()
+        }
+    }
+
+    /// Resolves an AppKit dragging session originating from `HorizontalTabBarView`.
+    private func resolveAppKitDrag(_ info: any NSDraggingInfo) -> (TerminalTabGroup, TerminalTab)? {
         guard
             info.draggingSource is TabDragController || info.draggingSource is SidebarTabBarView,
             let data = info.draggingPasteboard.data(forType: TabDropPayload.pasteboardType), let payload = TabDropPayload(data: data),
@@ -777,43 +838,48 @@ final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDel
         }
         return (source, tab)
     }
-    func outlineView(_ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
-        guard resolve(info) != nil else {
+
+    func handleAppKitDragUpdated(_ info: any NSDraggingInfo) -> NSDragOperation {
+        guard let window, let (source, tab) = resolveAppKitDrag(info) else {
+            dragCoordinator.endExternalPreview(commit: false)
             return []
         }
-        if
-            let tab = item as? TerminalTab, let group = group(for: tab), let section = model?.sections.first(where: {
-                $0.group === group
-            }),
-            let index = section.tabs.firstIndex(where: {
-                $0 === tab
-            }) {
-            outlineView.setDropItem(group, dropChildIndex: index)
-        } else if item == nil {
-            return []
-        }
+        let screenPoint = window.convertPoint(toScreen: info.draggingLocation)
+        dragCoordinator.updateExternalPreview(
+            tab: tab,
+            sourceGroup: source,
+            screenPoint: screenPoint,
+            showsLiftedRow: false
+        )
         return .move
     }
-    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
-        guard
-            let (source, tab) = resolve(info), let target = item as? TerminalTabGroup,
-            let section = model?.sections.first(where: {
-                $0.group === target
-            }), let controller else {
+
+    func handleAppKitDragExited() {
+        dragCoordinator.endExternalPreview(commit: false)
+    }
+
+    func handleAppKitDragAccepts(_ info: any NSDraggingInfo) -> Bool {
+        resolveAppKitDrag(info) != nil
+    }
+
+    func handleAppKitDragPerform(_ info: any NSDraggingInfo) -> Bool {
+        guard let window, let (source, tab) = resolveAppKitDrag(info) else {
+            dragCoordinator.endExternalPreview(commit: false)
             return false
         }
-        let insertion = SidebarModel.insertionIndex(group: target, visible: section.tabs, boundary: index)
-        if source === target {
-            controller.manager.reorder(tab, in: source, insertion: insertion)
-        } else {
-            controller.manager.move(tab, from: source, to: target, insertion: insertion)
-        }
-        return true
+        let screenPoint = window.convertPoint(toScreen: info.draggingLocation)
+        dragCoordinator.updateExternalPreview(
+            tab: tab,
+            sourceGroup: source,
+            screenPoint: screenPoint,
+            showsLiftedRow: false
+        )
+        return dragCoordinator.endExternalPreview(commit: true)
     }
 }
 
 /// Group controls remain available through the outline and the context menu.
-private final class SidebarGroupHeader: NSView {
+final class SidebarGroupHeader: NSView {
     let group: TerminalTabGroup
     weak var sidebar: SidebarTabBarView?
     private let title = NSTextField(labelWithString: "")
@@ -823,14 +889,49 @@ private final class SidebarGroupHeader: NSView {
     private let badge = ProgramStatusBadgeView()
     private var editor: InlineNameField?
     private var tracking: NSTrackingArea?
+    private var mouseStart: NSEvent?
+    private var pendingToggleCollapse = false
     private var hovered = false
+    private var dropHighlighted = false
+    var isHoverSuppressed = false {
+        didSet {
+            if isHoverSuppressed {
+                hovered = false
+                add.isHidden = true
+                chevron.isHidden = !group.isCollapsed
+            }
+        }
+    }
     override var isFlipped: Bool {
         true
+    }
+    override var mouseDownCanMoveWindow: Bool {
+        false
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else {
+            return nil
+        }
+        if hit === add || hit.isDescendant(of: add) {
+            return hit
+        }
+        if hit === chevron || hit.isDescendant(of: chevron) {
+            return hit
+        }
+        if let editor, hit === editor || hit.isDescendant(of: editor) {
+            return hit
+        }
+        return self
     }
     init(group: TerminalTabGroup, sidebar: SidebarTabBarView) {
         self.group = group
         self.sidebar = sidebar
         super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 8
         title.stringValue = group.name
         setAccessibilityLabel(group.name)
         title.font = .systemFont(ofSize: 12, weight: .semibold)
@@ -911,7 +1012,22 @@ private final class SidebarGroupHeader: NSView {
         addTrackingArea(next)
         tracking = next
     }
+    func setDropHighlighted(_ highlighted: Bool, chrome: TabStripChrome) {
+        dropHighlighted = highlighted
+        if highlighted {
+            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.16).cgColor
+            layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.45).cgColor
+            layer?.borderWidth = 1
+        } else {
+            layer?.backgroundColor = NSColor.clear.cgColor
+            layer?.borderColor = nil
+            layer?.borderWidth = 0
+        }
+    }
     override func mouseEntered(with event: NSEvent) {
+        guard !isHoverSuppressed else {
+            return
+        }
         hovered = true
         add.isHidden = false
         chevron.isHidden = false
@@ -923,9 +1039,37 @@ private final class SidebarGroupHeader: NSView {
     }
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 {
+            mouseStart = nil
+            pendingToggleCollapse = false
             beginRename()
         } else {
-            toggleCollapse()
+            mouseStart = event
+            pendingToggleCollapse = true
+        }
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard
+            let start = mouseStart,
+            hypot(
+                event.locationInWindow.x - start.locationInWindow.x,
+                event.locationInWindow.y - start.locationInWindow.y
+            ) >= 4
+        else {
+            return
+        }
+        mouseStart = nil
+        pendingToggleCollapse = false
+        sidebar?.beginGroupDrag(group: group, header: self, downEvent: start, currentEvent: event)
+    }
+    override func mouseUp(with event: NSEvent) {
+        let shouldToggle = pendingToggleCollapse
+        pendingToggleCollapse = false
+        mouseStart = nil
+        if shouldToggle {
+            let point = convert(event.locationInWindow, from: nil)
+            if bounds.contains(point) {
+                toggleCollapse()
+            }
         }
     }
     @objc private func toggleCollapse() {
@@ -1003,6 +1147,8 @@ private final class SidebarGroupHeader: NSView {
 
 /// Uses the measured row insets and puts disclosure at the header's trailing edge.
 final class SidebarOutlineView: NSOutlineView {
+    weak var sidebar: SidebarTabBarView?
+
     override func accessibilityChildren() -> [Any]? {
         (0..<numberOfRows).compactMap {
             view(atColumn: 0, row: $0, makeIfNecessary: true)
@@ -1022,6 +1168,75 @@ final class SidebarOutlineView: NSOutlineView {
     }
     override func frameOfOutlineCell(atRow row: Int) -> NSRect {
         .zero
+    }
+
+    // Intercept incoming TabDropPayload drags (from HorizontalTabBarView) directly so
+    // NSOutlineView never draws its default blue insertion line and instead previews live displacement.
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        if sender.draggingPasteboard.types?.contains(TabDropPayload.pasteboardType) == true {
+            return sidebar?.handleAppKitDragUpdated(sender) ?? []
+        }
+        return super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        if sender.draggingPasteboard.types?.contains(TabDropPayload.pasteboardType) == true {
+            return sidebar?.handleAppKitDragUpdated(sender) ?? []
+        }
+        return super.draggingUpdated(sender)
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        if sender?.draggingPasteboard.types?.contains(TabDropPayload.pasteboardType) == true {
+            sidebar?.handleAppKitDragExited()
+            return
+        }
+        super.draggingExited(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if sender.draggingPasteboard.types?.contains(TabDropPayload.pasteboardType) == true {
+            return sidebar?.handleAppKitDragAccepts(sender) ?? false
+        }
+        return super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if sender.draggingPasteboard.types?.contains(TabDropPayload.pasteboardType) == true {
+            return sidebar?.handleAppKitDragPerform(sender) ?? false
+        }
+        return super.performDragOperation(sender)
+    }
+
+    override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
+        if sender?.draggingPasteboard.types?.contains(TabDropPayload.pasteboardType) == true {
+            sidebar?.handleAppKitDragExited()
+            return
+        }
+        super.concludeDragOperation(sender)
+    }
+}
+
+/// Non-hit-testing flipped overlay layered over the sidebar scroll viewport for lifted rows and placeholders.
+final class SidebarDragOverlayView: NSView {
+    init(clipsToBounds: Bool) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.masksToBounds = clipsToBounds
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override var isFlipped: Bool {
+        true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
     }
 }
 

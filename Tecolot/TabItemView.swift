@@ -4,6 +4,12 @@ import TecolotWire
 
 /// Shares tab content, status and hover feedback between strip cells and sidebar rows.
 final class TabItemView: NSView {
+    enum WindowPresence: Equatable {
+        case current
+        case otherWindow(isSelectedThere: Bool)
+        case background
+    }
+
     let tab: TerminalTab
     weak var bar: HorizontalTabBarView?
     weak var sidebar: SidebarTabBarView?
@@ -11,6 +17,8 @@ final class TabItemView: NSView {
         sidebar != nil
     }
     private let rowSelection = TabSelectionSurfaceView()
+    private let otherWindowSurface = NSView()
+    let otherWindowGlyph = NSImageView()
     private weak var controller: TerminalWindowController?
     private let hover = NSView()
     var hoverView: NSView {
@@ -38,9 +46,28 @@ final class TabItemView: NSView {
     private var editor: InlineNameField?
     private var tracking: NSTrackingArea?
     private var mouseStart: NSEvent?
+    private var pendingSidebarSelect = false
     private(set) var isSelected = false
     private(set) var isHovered = false
     private var isPressed = false
+    private(set) var isDragLifted = false
+    private(set) var windowPresence: WindowPresence = .current
+    var isHoverSuppressed = false {
+        didSet {
+            guard isHoverSuppressed != oldValue else {
+                return
+            }
+            if isHoverSuppressed {
+                isHovered = false
+                isPressed = false
+                updateAppearance()
+                bar?.updateDividers()
+            } else {
+                synchronizeHoverWithPointer()
+            }
+        }
+    }
+    var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
     private var iconCount = 0
     private var hintNumber: Int?
     private var key = false
@@ -80,6 +107,16 @@ final class TabItemView: NSView {
         wantsLayer = true
         addSubview(rowSelection)
         rowSelection.isHidden = true
+        otherWindowSurface.wantsLayer = true
+        otherWindowSurface.layer?.cornerRadius = 16
+        otherWindowSurface.isHidden = true
+        otherWindowSurface.setAccessibilityElement(false)
+        addSubview(otherWindowSurface)
+        otherWindowGlyph.image = NSImage(systemSymbolName: "macwindow", accessibilityDescription: "Shown in another window")?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+        otherWindowGlyph.contentTintColor = .secondaryLabelColor
+        otherWindowGlyph.isHidden = true
+        otherWindowGlyph.setAccessibilityElement(false)
         icon.wantsLayer = true
         statusIndicatorHost.wantsLayer = true
         badgeHost.wantsLayer = true
@@ -109,7 +146,7 @@ final class TabItemView: NSView {
         hint.alphaValue = 0
         mute.image = NSImage(systemSymbolName: "bell.slash", accessibilityDescription: "Muted")
         divider.wantsLayer = true
-        for view in [hover, icon, titleClip, statusIndicatorHost, badgeHost, mute, hint, closeButton, divider] {
+        for view in [hover, icon, titleClip, statusIndicatorHost, badgeHost, otherWindowGlyph, mute, hint, closeButton, divider] {
             addSubview(view)
         }
         setAccessibilityElement(true)
@@ -137,15 +174,22 @@ final class TabItemView: NSView {
     func configure(selected: Bool) {
         configure(
             selected: selected, key: window?.isKeyWindow == true, chrome: chrome,
-            preferences: TabStripPreferences()
+            preferences: TabStripPreferences(), windowPresence: windowPresence
         )
     }
 
-    func configure(selected: Bool, key: Bool, chrome: TabStripChrome, preferences: TabStripPreferences) {
+    func configure(
+        selected: Bool,
+        key: Bool,
+        chrome: TabStripChrome,
+        preferences: TabStripPreferences,
+        windowPresence: WindowPresence = .current
+    ) {
         isSelected = selected
         self.key = key
         self.chrome = chrome
-        if !key {
+        self.windowPresence = windowPresence
+        if !key || isHoverSuppressed {
             isHovered = false
             isPressed = false
         }
@@ -155,7 +199,7 @@ final class TabItemView: NSView {
         icon.isHidden = iconCount == 0
         if let workspace = tab.loadedWorkspace, iconCount > 0 {
             let image = TerminalTabIconStack.image(
-                workspace: workspace, preferences: preferences, selected: selected,
+                workspace: workspace, preferences: preferences, selected: selected || isDragLifted,
                 appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2,
                 showsProgress: tab.status.progress != nil && ProgramActivitySettings.shared.value.showTabs,
                 vertical: isSidebarRow
@@ -178,8 +222,27 @@ final class TabItemView: NSView {
         setAccessibilityValue(currentStatus.accessibilityValue)
         configureStatus()
         setAccessibilitySelected(selected)
-        rowSelection.isHidden = !isSidebarRow || !selected
-        rowSelection.apply(chrome: chrome, key: key)
+        rowSelection.isHidden = !isSidebarRow || (!selected && !isDragLifted)
+        rowSelection.apply(chrome: chrome, key: key || isDragLifted)
+        if isDragLifted {
+            let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            rowSelection.setDragElevated(true, key: true, dark: dark, animated: false)
+        }
+        updateAppearance()
+        needsLayout = true
+    }
+
+    /// Configures lifted drag presentation for the floating row inside the sidebar drag overlay.
+    func setDragLifted(_ lifted: Bool, animated: Bool) {
+        isDragLifted = lifted
+        rowSelection.isHidden = !isSidebarRow || (!isSelected && !lifted)
+        rowSelection.apply(chrome: chrome, key: key || lifted)
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        rowSelection.setDragElevated(lifted, key: key, dark: dark, animated: animated)
+        if lifted {
+            isHovered = false
+            isPressed = false
+        }
         updateAppearance()
         needsLayout = true
     }
@@ -247,19 +310,46 @@ final class TabItemView: NSView {
     }
 
     private func updateAppearance() {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let hoverAlpha = min(1, chrome.hover.alphaComponent * (isPressed ? 1.45 : 1))
         hover.layer?.backgroundColor = chrome.hover.withAlphaComponent(hoverAlpha).cgColor
+        let showHover = !isDragLifted && !isHoverSuppressed && key && (isHovered || isPressed)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
-            hover.animator().alphaValue = key && (isHovered || isPressed) ? 1 : 0
+            hover.animator().alphaValue = showHover ? 1 : 0
         }
-        titleField.textColor = isSelected || (isHovered && key) ? .labelColor : .secondaryLabelColor
+
+        let isOtherWindow: Bool
+        let isSelectedInOtherWindow: Bool
+        if case .otherWindow(let selectedThere) = windowPresence, isSidebarRow {
+            isOtherWindow = true
+            isSelectedInOtherWindow = selectedThere
+        } else {
+            isOtherWindow = false
+            isSelectedInOtherWindow = false
+        }
+
+        // Tabs active in another window display a distinct outlined/tinted capsule so they
+        // read clearly as "visible elsewhere" without competing with this window's solid pill.
+        let showOtherWindowSurface = isSelectedInOtherWindow && !isSelected && !isDragLifted
+        otherWindowSurface.isHidden = !showOtherWindowSurface
+        if showOtherWindowSurface {
+            otherWindowSurface.layer?.backgroundColor = NSColor.labelColor
+                .withAlphaComponent(dark ? 0.065 : 0.04).cgColor
+            otherWindowSurface.layer?.borderColor = NSColor.labelColor
+                .withAlphaComponent(dark ? 0.20 : 0.14).cgColor
+            otherWindowSurface.layer?.borderWidth = 1
+        }
+
+        let emphasized = isSelected || isDragLifted || (isHovered && key && !isHoverSuppressed)
+        titleField.textColor = emphasized ? .labelColor : .secondaryLabelColor
         let fontSize: CGFloat = isSidebarRow ? SidebarPreferences().textSize : 13
+        let titleWeight: NSFont.Weight = (isSelected || isDragLifted || isSelectedInOtherWindow) ? .medium : .regular
         let parts = tab.titleParts
         let text = NSMutableAttributedString(
             string: parts.primary,
             attributes: [
-                .font: NSFont.systemFont(ofSize: fontSize, weight: isSelected ? .medium : .regular),
+                .font: NSFont.systemFont(ofSize: fontSize, weight: titleWeight),
                 .foregroundColor: titleField.textColor ?? NSColor.labelColor,
             ]
         )
@@ -269,25 +359,29 @@ final class TabItemView: NSView {
                     string: " " + directory,
                     attributes: [
                         .font: NSFont.systemFont(ofSize: fontSize),
-                        .foregroundColor: isSelected || (isHovered && key)
+                        .foregroundColor: emphasized
                             ? NSColor.secondaryLabelColor : NSColor.tertiaryLabelColor,
                     ]
                 )
             )
         }
         titleField.attributedStringValue = text
-        closeButton.isHidden = !(key && isHovered) || hintNumber != nil
+        closeButton.isHidden = isDragLifted || isHoverSuppressed || !(key && isHovered) || hintNumber != nil
         closeButton.contentTintColor = .secondaryLabelColor
         hint.textColor = .secondaryLabelColor
         hint.layer?.borderColor = NSColor.secondaryLabelColor.withAlphaComponent(0.3).cgColor
         divider.layer?.backgroundColor = NSColor.separatorColor.cgColor
         statusIndicatorHost.isHidden = !closeButton.isHidden || hintNumber != nil
+        let showOtherGlyph = isOtherWindow && !isDragLifted && closeButton.isHidden && hintNumber == nil && !workingDots.visible
+        otherWindowGlyph.isHidden = !showOtherGlyph
+        otherWindowGlyph.alphaValue = isSelectedInOtherWindow ? 0.9 : 0.52
         needsLayout = true
     }
 
     override func layout() {
         super.layout()
         rowSelection.frame = bounds.insetBy(dx: 0, dy: 1)
+        otherWindowSurface.frame = bounds.insetBy(dx: 0, dy: 1)
         hover.frame = bounds.insetBy(dx: 0, dy: isSidebarRow ? 1 : 0)
         let stackWidth = iconCount > 0 ? (isSidebarRow ? 24 : 24 + CGFloat(iconCount - 1) * 6) : 0
         icon.frame = NSRect(x: isSidebarRow ? 9 : 10.5, y: 4, width: stackWidth, height: 24)
@@ -295,7 +389,7 @@ final class TabItemView: NSView {
         let accessory: CGFloat =
             hintNumber != nil
                 ? 38
-                : (!closeButton.isHidden || workingDots.visible ? 32 : 10.5)
+                : (!closeButton.isHidden || workingDots.visible || !otherWindowGlyph.isHidden ? 32 : 10.5)
         titleClip.frame = NSRect(x: start, y: 7, width: max(0, bounds.width - start - accessory), height: 18)
         titleField.frame = NSRect(
             x: 0, y: 0, width: max(titleClip.bounds.width, titleField.intrinsicContentSize.width), height: 18
@@ -319,6 +413,7 @@ final class TabItemView: NSView {
         }
         hint.frame = NSRect(x: bounds.width - 32.5, y: 8, width: 22, height: 16)
         statusIndicatorHost.frame = NSRect(x: bounds.width - 27, y: 8, width: 16.5, height: 16)
+        otherWindowGlyph.frame = NSRect(x: bounds.width - 25, y: 9, width: 15, height: 14)
         // Index zero is the front card, even when the fan has several tiles.
         badgeHost.frame = NSRect(
             x: iconCount > 0 ? 23 : 4,
@@ -349,7 +444,27 @@ final class TabItemView: NSView {
         addTrackingArea(next)
         tracking = next
     }
+    func synchronizeHoverWithPointer() {
+        guard !isHoverSuppressed, !isDragLifted, let window, !isHiddenOrHasHiddenAncestor else {
+            if isHovered {
+                isHovered = false
+                updateAppearance()
+                bar?.updateDividers()
+            }
+            return
+        }
+        let point = convert(window.convertPoint(fromScreen: pointerLocation()), from: nil)
+        let inside = bounds.contains(point) && visibleRect.contains(point)
+        if isHovered != inside {
+            isHovered = inside
+            updateAppearance()
+            bar?.updateDividers()
+        }
+    }
     override func mouseEntered(with event: NSEvent) {
+        guard !isHoverSuppressed, !isDragLifted else {
+            return
+        }
         isHovered = true
         updateAppearance()
         bar?.updateDividers()
@@ -362,22 +477,35 @@ final class TabItemView: NSView {
     }
     override func mouseDown(with event: NSEvent) {
         mouseStart = event
+        pendingSidebarSelect = false
         if event.clickCount == 2 {
             beginRename()
         } else {
             isPressed = true
             updateAppearance()
             bar?.selectByMouse(tab)
-            sidebar?.select(tab)
+            if let sidebar {
+                let inCurrentGroup = controller?.group.tabs.contains(where: { $0 === tab }) == true
+                if inCurrentGroup {
+                    sidebar.select(tab)
+                } else {
+                    pendingSidebarSelect = true
+                }
+            }
             if bar == nil && sidebar == nil {
                 controller?.select(tab)
             }
         }
     }
     override func mouseUp(with event: NSEvent) {
+        let shouldSelect = pendingSidebarSelect
+        pendingSidebarSelect = false
         isPressed = false
         mouseStart = nil
         updateAppearance()
+        if shouldSelect {
+            sidebar?.select(tab)
+        }
     }
     override func mouseDragged(with event: NSEvent) {
         guard
@@ -390,10 +518,11 @@ final class TabItemView: NSView {
             return
         }
         mouseStart = nil
+        pendingSidebarSelect = false
         isPressed = false
         updateAppearance()
         bar?.dragController.begin(tab: tab, cell: self, event: start)
-        sidebar?.beginDrag(tab: tab, cell: self, event: start)
+        sidebar?.beginInteractiveDrag(tab: tab, cell: self, downEvent: start, currentEvent: event)
     }
     override func otherMouseDown(with event: NSEvent) {
         if event.buttonNumber == 2 {

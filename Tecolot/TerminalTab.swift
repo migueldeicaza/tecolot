@@ -137,6 +137,11 @@ final class TerminalTab: Identifiable {
         return (primary, directory)
     }
 
+    /// Returns the existing pane host without waking a dormant tab.
+    var loadedHostView: TerminalPaneHostView? {
+        retainedHost
+    }
+
     var hostView: TerminalPaneHostView {
         if let retainedHost {
             return retainedHost

@@ -1120,7 +1120,7 @@ final class TerminalWindow: NSWindow {
         var hit = contentView?.superview?.hitTest(point)
         var capturesPointer = false
         while let view = hit {
-            if view is TabItemView || (view as? PaneTitlebarView)?.movesWindow == true {
+            if view is TabItemView || view is SidebarGroupHeader || (view as? PaneTitlebarView)?.movesWindow == true {
                 capturesPointer = true
                 break
             }

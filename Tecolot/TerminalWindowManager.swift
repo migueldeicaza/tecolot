@@ -334,6 +334,22 @@ final class TerminalWindowManager {
         changed()
     }
 
+    func reorderGroup(_ group: TerminalTabGroup, insertion: Int) {
+        guard
+            let source = groups.firstIndex(where: {
+                $0 === group
+            }) else {
+            return
+        }
+        let destination = TabStripLayout.reorderIndex(source: source, insertion: insertion, count: groups.count)
+        guard source != destination else {
+            return
+        }
+        groups.remove(at: source)
+        groups.insert(group, at: destination)
+        changed()
+    }
+
     func rename(_ group: TerminalTabGroup, to name: String) {
         group.rename(name, among: groups, generator: nameGenerator)
         changed()

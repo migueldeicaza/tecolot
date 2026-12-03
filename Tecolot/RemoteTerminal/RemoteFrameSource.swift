@@ -125,6 +125,81 @@ final class RemoteFrameSource: TerminalExternalFrameSource {
         }
     }
 
+    /// Copies the currently displayed viewport rows and palette into a SwiftTerm snapshot
+    /// for offscreen rendering (such as tear-off tab previews) without touching Metal layers.
+    func viewportContentSnapshot() -> TerminalContentSnapshot? {
+        var result: TerminalContentSnapshot?
+        session.withFrameState { state, cache, _ in
+            guard state.columns > 0, state.rows > 0 else {
+                return
+            }
+            let top = state.displayTop
+            let rowCount = state.rows
+            let colCount = state.columns
+            let resolvedPalette = palette(overrides: state.colors?.paletteOverrides ?? [:])
+            var snapshotRows: [TerminalContentRowSnapshot] = []
+            snapshotRows.reserveCapacity(rowCount)
+
+            for offset in 0..<rowCount {
+                let lineNum = top + Int64(offset)
+                if let row = cache[lineNum] {
+                    var cells: [TerminalCellSnapshot] = []
+                    cells.reserveCapacity(min(colCount, row.cells.count))
+                    for (col, wireCell) in row.cells.enumerated() where col < colCount {
+                        let attr = attribute(for: wireCell.style.attribute)
+                        switch wireCell.content {
+                        case .null:
+                            cells.append(TerminalCellSnapshot(text: "", width: 1, attribute: attr))
+                        case .ascii(let byte):
+                            cells.append(TerminalCellSnapshot(text: String(UnicodeScalar(byte)), width: 1, attribute: attr))
+                        case .grapheme(let text, let width):
+                            cells.append(TerminalCellSnapshot(text: text, width: Int(width), attribute: attr))
+                        case .spacer:
+                            cells.append(TerminalCellSnapshot(text: "", width: 0, attribute: attr))
+                        }
+                    }
+                    snapshotRows.append(TerminalContentRowSnapshot(
+                        absoluteRow: Int(lineNum),
+                        cells: cells,
+                        isWrapped: row.header.isWrapped
+                    ))
+                } else {
+                    snapshotRows.append(TerminalContentRowSnapshot(
+                        absoluteRow: Int(lineNum),
+                        cells: [],
+                        isWrapped: false
+                    ))
+                }
+            }
+
+            let dims = TerminalDimensions(cols: colCount, rows: rowCount)
+            let inputState = TerminalInputStateSnapshot(
+                dimensions: dims,
+                isAlternateBuffer: state.buffer == .alternate,
+                applicationCursor: false,
+                applicationKeypad: false,
+                bracketedPasteMode: false,
+                mouseMode: .off,
+                keyboardEnhancementFlags: [],
+                focusReportingEnabled: false
+            )
+            result = TerminalContentSnapshot(
+                inputState: inputState,
+                bufferKind: state.buffer == .alternate ? .alt : .normal,
+                dimensions: dims,
+                capturedRange: Int(top)..<(Int(top) + rowCount),
+                liveTopRow: Int(top),
+                rows: snapshotRows,
+                cursorRow: state.cursor.map { Int($0.line) } ?? Int(top),
+                cursorColumn: state.cursor.map { Int($0.column) } ?? 0,
+                palette: resolvedPalette,
+                foregroundColor: theme?.foreground,
+                backgroundColor: theme?.background
+            )
+        }
+        return result
+    }
+
     // MARK: Images
 
     /// The image of one row slice, cropped from the full image and sized in

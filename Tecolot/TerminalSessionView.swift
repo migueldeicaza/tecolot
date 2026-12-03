@@ -224,6 +224,18 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
         terminal ?? persistentView
     }
 
+    /// Captures the visible viewport cells and colors for offscreen previews
+    /// without relying on Metal layer readback.
+    func viewportContentSnapshot() -> TerminalContentSnapshot? {
+        if let terminal {
+            return terminal.terminalContentSnapshot(region: .viewport, buffer: .active)
+        }
+        if let persistentView {
+            return persistentView.source.viewportContentSnapshot()
+        }
+        return nil
+    }
+
     /// True for a pane whose shell runs in a persistent session.
     var isPersistent: Bool {
         persistentView != nil || wantsPersistentSession
