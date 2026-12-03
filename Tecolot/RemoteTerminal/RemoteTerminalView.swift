@@ -1190,14 +1190,34 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         mouseCell(at: convert(event.locationInWindow, from: nil))
     }
 
-    private func mouseCell(at point: NSPoint) -> (column: Int, row: Int, pixelX: Int, pixelY: Int) {
-        let cell = cell(at: point)
+    static func sanitizedPixelCoordinate(_ offset: CGFloat, scale: CGFloat) -> Int {
+        guard offset.isFinite, scale.isFinite, scale > 0 else {
+            return 0
+        }
+        let scaled = max(0, offset) * scale
+        guard scaled.isFinite, scaled < CGFloat(Int.max).nextDown else {
+            return Int.max
+        }
+        return Int(scaled)
+    }
+
+    func mouseCell(at point: NSPoint) -> (column: Int, row: Int, pixelX: Int, pixelY: Int) {
+        let safePoint = NSPoint(
+            x: point.x.isFinite ? min(max(point.x, -1e9), 1e9) : 0,
+            y: point.y.isFinite ? min(max(point.y, -1e9), 1e9) : 0
+        )
+        let cell = cell(at: safePoint)
         let state = session.state
         let scale = window?.backingScaleFactor ?? 1
         let row = min(cell.row, max(0, state.rows - 1))
         // In bidi rows the clicked (visual) column shows another logical column.
         let column = logicalColumn(forVisualColumn: min(cell.column, max(0, state.columns - 1)), row: row)
-        return (column, row, Int(max(0, point.x) * scale), Int(max(0, bounds.height - point.y) * scale))
+        return (
+            column,
+            row,
+            Self.sanitizedPixelCoordinate(point.x, scale: scale),
+            Self.sanitizedPixelCoordinate(bounds.height - point.y, scale: scale)
+        )
     }
 
     /// Mouse events go to the program when it requests them, the view
@@ -1260,6 +1280,10 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     }
 
     override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard point.x.isFinite, point.y.isFinite else {
+            return
+        }
         window?.makeFirstResponder(self)
         pressedButtons.remove(.left)
         pressedLink = nil
@@ -1267,8 +1291,8 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         gestureStartSelection = (selectionAnchor, selectionHead)
         selectionDragStarted = false
         tracksSelectionDrag = false
-        let cell = mouseCell(event)
-        pressLocation = (convert(event.locationInWindow, from: nil), cell.column, cell.row)
+        let cell = mouseCell(at: point)
+        pressLocation = (point, cell.column, cell.row)
         // Command-click opens a hyperlink, as in a local pane, also while
         // the program reads the mouse.
         if event.modifierFlags.contains(.command), event.clickCount == 1 {
@@ -1300,6 +1324,10 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     }
 
     override func mouseDragged(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard point.x.isFinite, point.y.isFinite else {
+            return
+        }
         if pressedLink != nil {
             return
         }
@@ -1310,9 +1338,8 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         guard tracksSelectionDrag, selectionAnchor != nil else {
             return
         }
-        let point = convert(event.locationInWindow, from: nil)
         if !selectionDragStarted {
-            let cell = mouseCell(event)
+            let cell = mouseCell(at: point)
             guard isSelectionDrag(to: point, column: cell.column, row: cell.row) else {
                 return
             }
@@ -1326,7 +1353,7 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         if point.y < 0 {
             session.scroll(by: 1)
         }
-        let cell = mouseCell(event)
+        let cell = mouseCell(at: point)
         selectionHead = Position(col: cell.column, row: Int(session.state.displayTop) + cell.row)
         updateSelection()
     }

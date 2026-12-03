@@ -833,4 +833,32 @@ struct RemotePointerCursorTests {
             UInt8(TerminalMouseButton.right.rawValue),
         ])
     }
+
+    @Test func mouseCellHandlesNonFiniteAndExtremePoints() async throws {
+        #expect(RemoteTerminalView.sanitizedPixelCoordinate(.nan, scale: 2) == 0)
+        #expect(RemoteTerminalView.sanitizedPixelCoordinate(.infinity, scale: 2) == 0)
+        #expect(RemoteTerminalView.sanitizedPixelCoordinate(-.infinity, scale: 2) == 0)
+        #expect(RemoteTerminalView.sanitizedPixelCoordinate(.greatestFiniteMagnitude, scale: 2) == Int.max)
+
+        let (server, session, view, window, _) = try await makeFixture(columns: 20, rows: 6)
+        defer {
+            window.orderOut(nil)
+            session.close()
+            server.close()
+            RemoteTerminalView.ignoresSystemFlagsMonitor = false
+        }
+
+        let badPoints: [NSPoint] = [
+            NSPoint(x: CGFloat.nan, y: CGFloat.nan),
+            NSPoint(x: CGFloat.infinity, y: -CGFloat.infinity),
+            NSPoint(x: -CGFloat.infinity, y: CGFloat.infinity),
+            NSPoint(x: CGFloat.greatestFiniteMagnitude, y: -CGFloat.greatestFiniteMagnitude),
+        ]
+        for point in badPoints {
+            let hit = view.mouseCell(at: point)
+            #expect(hit.column >= 0 && hit.column < 20)
+            #expect(hit.row >= 0 && hit.row < 6)
+            #expect(hit.pixelX >= 0 && hit.pixelY >= 0)
+        }
+    }
 }
