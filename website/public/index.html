@@ -59,6 +59,22 @@
     </div>
   </header>
 
+  <div class="frieze" aria-hidden="true">
+    <svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
+      <defs>
+        <pattern id="frieze-panels-home" width="26" height="18" patternUnits="userSpaceOnUse">
+          <rect class="frieze-panel" x="0.5" y="-0.5" width="25" height="18"/>
+          <path class="frieze-motif" transform="translate(-0.6 -4.6) scale(0.85)" d="M10 16V12H6V20H14V16H18V12H26V20H22V16"/>
+        </pattern>
+        <pattern id="frieze-blocks-home" y="19" width="9" height="7" patternUnits="userSpaceOnUse">
+          <rect class="frieze-block" x="1" y="0.5" width="7" height="6"/>
+        </pattern>
+      </defs>
+      <rect width="100%" height="18" fill="url(#frieze-panels-home)"/>
+      <rect y="19" width="100%" height="7" fill="url(#frieze-blocks-home)"/>
+    </svg>
+  </div>
+
   <main>
     <section class="hero">
       <div class="container">
@@ -108,11 +124,11 @@
     <div class="greca-rule" aria-hidden="true">
       <svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
         <defs>
-          <pattern id="greca-home-1" width="48" height="12" patternUnits="userSpaceOnUse">
-            <path d="M0 10 H10 V3 H20 V10 H28 V6 H36 V10 H48" fill="none" stroke="currentColor" stroke-width="1.35"/>
+          <pattern id="spiral-home-1" width="16" height="12" patternUnits="userSpaceOnUse">
+            <path d="M6 6a1.5 1.5 0 0 1 3 0a3 3 0 0 1 -6 0a4.5 4.5 0 0 1 9 0" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
           </pattern>
         </defs>
-        <rect width="100%" height="12" fill="url(#greca-home-1)"/>
+        <rect width="100%" height="12" fill="url(#spiral-home-1)"/>
       </svg>
     </div>
 
@@ -124,27 +140,45 @@
         </div>
         <div class="cap-grid">
           <div class="card">
-            <h3>Tab groups &amp; pane cards</h3>
+            <div class="card-head">
+              <h3>Tab groups &amp; pane cards</h3>
+              <svg class="seal" viewBox="0 0 32 32" aria-hidden="true"><rect class="seal-bg" x="0.5" y="0.5" width="31" height="31"/><path class="seal-frame" d="M3 3H29V29H3Z"/><g class="seal-motif" transform="translate(16 16) scale(0.85) translate(-16 -16)"><path d="M7 25V7H25V21H11V11H21V17H15"/></g></svg>
+            </div>
             <p>Switch between Above, Left Side, and Right Side tab bars (<kbd>&#8679;&#8984;S</kbd>). Organize tabs into named groups that stay in the background when closed, and split tabs into rounded pane cards with per-pane headers, brand icons, zoom, and active-pane highlighting.</p>
           </div>
           <div class="card">
-            <h3>Live program activity</h3>
+            <div class="card-head">
+              <h3>Live program activity</h3>
+              <svg class="seal" viewBox="0 0 32 32" aria-hidden="true"><rect class="seal-bg" x="0.5" y="0.5" width="31" height="31"/><path class="seal-frame" d="M3 3H29V29H3Z"/><g class="seal-motif" transform="translate(16 16) scale(0.85) translate(-16 -16)"><path d="M15 16a2 2 0 0 1 4 0a4 4 0 0 1 -8 0a6 6 0 0 1 12 0a8 8 0 0 1 -16 0"/></g></svg>
+            </div>
             <p>Track running tools across every tab and background group. Tab icon stacks follow pane focus order, progress sequences (OSC 9;4) render inline, and the Activity popover (<kbd>&#8984;.</kbd>) groups panes by Needs attention, Failed, Working, and Finished.</p>
           </div>
           <div class="card">
-            <h3>Persistent &amp; remote SSH sessions</h3>
+            <div class="card-head">
+              <h3>Persistent &amp; remote SSH sessions</h3>
+              <svg class="seal" viewBox="0 0 32 32" aria-hidden="true"><rect class="seal-bg" x="0.5" y="0.5" width="31" height="31"/><path class="seal-frame" d="M3 3H29V29H3Z"/><g class="seal-motif" transform="translate(16 16) scale(0.85) translate(-16 -16)"><path d="M10 16V12H6V24H10V20H14V16H18V12H22V8H26V20H22V16"/></g></svg>
+            </div>
             <p>Start local persistent tabs (<kbd>&#8997;&#8984;T</kbd>) backed by <code>tecolot-sessiond</code> that survive closing panes or quitting Tecolot. Open persistent remote SSH sessions (<kbd>&#8679;&#8997;&#8984;T</kbd>) with shared host links and reattach from the Session Browser.</p>
           </div>
           <div class="card">
-            <h3>Command Palette &amp; Insert Path</h3>
+            <div class="card-head">
+              <h3>Command Palette &amp; Insert Path</h3>
+              <svg class="seal" viewBox="0 0 32 32" aria-hidden="true"><rect class="seal-bg" x="0.5" y="0.5" width="31" height="31"/><path class="seal-frame" d="M3 3H29V29H3Z"/><g class="seal-motif" transform="translate(16 16) scale(0.85) translate(-16 -16)"><path d="M6 26H10V22H14V18H16V12a5 5 0 0 1 10 0a3 3 0 0 1 -6 0a1 1 0 0 1 2 0"/></g></svg>
+            </div>
             <p>Run actions and jump across groups, tabs, and settings from the Command Palette (<kbd>&#8679;&#8984;P</kbd>). Open the cursor-anchored Insert Path browser (<kbd>&#8963;&#8984;I</kbd>) to pick files or folders and insert shell-escaped paths directly at the cursor.</p>
           </div>
           <div class="card">
-            <h3>Visual profiles &amp; 141 themes</h3>
+            <div class="card-head">
+              <h3>Visual profiles &amp; 141 themes</h3>
+              <svg class="seal" viewBox="0 0 32 32" aria-hidden="true"><rect class="seal-bg" x="0.5" y="0.5" width="31" height="31"/><path class="seal-frame" d="M3 3H29V29H3Z"/><g class="seal-motif" transform="translate(16 16) scale(0.85) translate(-16 -16)"><path d="M8.5 16a1.5 1.5 0 0 1 3 0a3 3 0 0 1 -6 0a4.5 4.5 0 0 1 9 0M23.5 16a1.5 1.5 0 0 0 -3 0a3 3 0 0 0 6 0a4.5 4.5 0 0 0 -9 0"/></g></svg>
+            </div>
             <p>Configure shells, working directories, environment variables, key mappings, fonts, and opacity in searchable macOS Settings. Browse 141 bundled themes in Strips, Grid, 2D map, or 3D color space, import <code>.itermcolors</code>, or edit any palette.</p>
           </div>
           <div class="card">
-            <h3>Modern terminal compatibility</h3>
+            <div class="card-head">
+              <h3>Modern terminal compatibility</h3>
+              <svg class="seal" viewBox="0 0 32 32" aria-hidden="true"><rect class="seal-bg" x="0.5" y="0.5" width="31" height="31"/><path class="seal-frame" d="M3 3H29V29H3Z"/><g class="seal-motif" transform="translate(16 16) scale(0.85) translate(-16 -16)"><path transform="matrix(-1 0 0 1 32 0)" d="M6 26H10V22H14V18H16V12a5 5 0 0 1 10 0a3 3 0 0 1 -6 0a1 1 0 0 1 2 0"/></g></svg>
+            </div>
             <p>VT100/Xterm/VT500 emulation, Unicode 18 width tables, Arabic and Hebrew BiDi, 24-bit TrueColor, Kitty keyboard protocol, Sixel / iTerm2 / Kitty inline graphics, OSC 8 hyperlinks, OSC 133 semantic prompts, and automatic shell integration.</p>
           </div>
         </div>

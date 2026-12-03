@@ -46,6 +46,22 @@
     </div>
   </header>
 
+  <div class="frieze" aria-hidden="true">
+    <svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
+      <defs>
+        <pattern id="frieze-panels-download" width="26" height="18" patternUnits="userSpaceOnUse">
+          <rect class="frieze-panel" x="0.5" y="-0.5" width="25" height="18"/>
+          <path class="frieze-motif" transform="translate(-0.6 -4.6) scale(0.85)" d="M10 16V12H6V20H14V16H18V12H26V20H22V16"/>
+        </pattern>
+        <pattern id="frieze-blocks-download" y="19" width="9" height="7" patternUnits="userSpaceOnUse">
+          <rect class="frieze-block" x="1" y="0.5" width="7" height="6"/>
+        </pattern>
+      </defs>
+      <rect width="100%" height="18" fill="url(#frieze-panels-download)"/>
+      <rect y="19" width="100%" height="7" fill="url(#frieze-blocks-download)"/>
+    </svg>
+  </div>
+
   <main>
     <section class="page-header">
       <div class="container">

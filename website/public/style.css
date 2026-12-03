@@ -27,6 +27,13 @@
   --greca: #cbbca0;
   --greca-muted: #ddd5c3;
 
+  --carve-fill: #f4ead6;
+  --carve-line: #c9b48a;
+  --carve-inner: #e6d7b6;
+  --carve-ink: #8c5c12;
+  --carve-block: #ece2cc;
+  --carve-block-line: #b49a6a;
+
   --shadow-sm: 0 1px 2px rgba(24, 26, 25, 0.05);
   --shadow-md: 0 8px 24px rgba(24, 26, 25, 0.08);
 
@@ -66,6 +73,13 @@
     --greca: #594b31;
     --greca-muted: #322c20;
 
+    --carve-fill: #2a271d;
+    --carve-line: #574c31;
+    --carve-inner: #3a3424;
+    --carve-ink: #c9a35e;
+    --carve-block: #221f18;
+    --carve-block-line: #4a4130;
+
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
     --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42);
   }
@@ -97,6 +111,13 @@
 
   --greca: #594b31;
   --greca-muted: #322c20;
+
+  --carve-fill: #2a271d;
+  --carve-line: #574c31;
+  --carve-inner: #3a3424;
+  --carve-ink: #c9a35e;
+  --carve-block: #221f18;
+  --carve-block-line: #4a4130;
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
   --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42);
@@ -254,6 +275,39 @@ kbd {
   display: block;
   width: 100%;
   height: 12px;
+}
+
+/* Carved temple frieze under the menu: stepped-fret panels over a block row */
+
+.frieze {
+  display: block;
+  height: 26px;
+  overflow: hidden;
+}
+
+.frieze svg {
+  display: block;
+  width: 100%;
+  height: 26px;
+}
+
+.frieze-panel {
+  fill: var(--carve-fill);
+  stroke: var(--carve-line);
+  stroke-width: 1;
+}
+
+.frieze-motif {
+  fill: none;
+  stroke: var(--carve-ink);
+  stroke-width: 2.1;
+  stroke-linecap: square;
+}
+
+.frieze-block {
+  fill: var(--carve-block);
+  stroke: var(--carve-block-line);
+  stroke-width: 0.9;
 }
 
 /* Header */
@@ -484,13 +538,36 @@ kbd {
 }
 
 .meta-line {
-  margin-top: 18px;
-  display: flex;
+  margin-top: 22px;
+  display: inline-flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px 16px;
+  background: var(--carve-fill);
+  border: 1px solid var(--accent-border);
+  outline: 1px solid var(--carve-inner);
+  outline-offset: -4px;
   font-size: 13.5px;
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-family: var(--font-mono);
+}
+
+.meta-line > span + span {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+
+/* Small square meander between the facts */
+.meta-line > span + span::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: var(--carve-ink);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='5 5 22 22'%3E%3Cpath d='M7 25V7H25V21H11V11H21V17H15' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='square'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='5 5 22 22'%3E%3Cpath d='M7 25V7H25V21H11V11H21V17H15' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='square'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
 .page-header {
@@ -651,6 +728,46 @@ kbd {
   font-size: 14.5px;
   line-height: 1.6;
   color: var(--text-muted);
+}
+
+/* Card title with a carved corner seal */
+
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin-bottom: 8px;
+}
+
+.card-head h3 {
+  margin: 0;
+  flex: 1;
+}
+
+.seal {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  margin: -4px -4px 0 0;
+}
+
+.seal-bg {
+  fill: var(--carve-fill);
+  stroke: var(--carve-line);
+  stroke-width: 1.1;
+}
+
+.seal-frame {
+  fill: none;
+  stroke: var(--accent-border);
+  stroke-width: 0.8;
+}
+
+.seal-motif {
+  fill: none;
+  stroke: var(--carve-ink);
+  stroke-width: 2.1;
+  stroke-linecap: square;
 }
 
 .card-meta {
