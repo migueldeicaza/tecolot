@@ -13,6 +13,7 @@ struct TabsSettingsView: View {
     @AppStorage(SidebarPreferences.preserveWidthKey) private var preserveWidth = SidebarPreferences.preserveWidthDefault
     @AppStorage(SidebarPreferences.gestureKey) private var sidebarGesture = SidebarPreferences.gestureDefault
     @AppStorage(TabStripPreferences.colorModeKey) private var color = TabStripPreferences.colorModeDefault.rawValue
+    @AppStorage(TabStripPreferences.closeButtonPositionKey) private var closeButtonPosition = TabStripPreferences.closeButtonPositionDefault.rawValue
     @AppStorage(TabStripPreferences.animationStyleKey) private var animation = TabStripPreferences.animationStyleDefault
 
     private var style: Binding<String> {
@@ -50,6 +51,11 @@ struct TabsSettingsView: View {
                 if tabStyle == "horizontal" {
                     Toggle(SettingID.tabsFillAvailableSpace.title, isOn: $fill)
                         .settingsAnchor(.tabsFillAvailableSpace)
+                    Picker(SettingID.tabsCloseButtonPosition.title, selection: $closeButtonPosition) {
+                        Text("Right").tag("right")
+                        Text("Left").tag("left")
+                    }
+                    .settingsAnchor(.tabsCloseButtonPosition)
                 }
                 Picker(SettingID.tabsShowIcons.title, selection: iconSelection) {
                     Text("None").tag(0)

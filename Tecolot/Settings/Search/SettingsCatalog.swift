@@ -40,6 +40,7 @@ enum SettingID: String, CaseIterable, Hashable {
     case tabsSectionLayout
     case tabsStyle
     case tabsFillAvailableSpace
+    case tabsCloseButtonPosition
     case tabsShowIcons
     case tabsCommandDigits
     case tabsSectionLook
@@ -482,6 +483,12 @@ extension SettingID {
             return settingEntry(self, .tabs, in: .tabsSectionLayout, "Fill available space",
                            "Stretch tabs to use the full width of the tab bar.",
                            keywords: ["tab width", "wide tabs", "stretch", "expand"],
+                           note: "Shown when tabs are above the terminal.",
+                           revealedBy: .tabsStyle)
+        case .tabsCloseButtonPosition:
+            return settingEntry(self, .tabs, in: .tabsSectionLayout, "Close button",
+                           "Put the tab close button on the right or the left.",
+                           keywords: ["close tab", "x button", "left", "right", "mac", "safari"],
                            note: "Shown when tabs are above the terminal.",
                            revealedBy: .tabsStyle)
         case .tabsShowIcons:
