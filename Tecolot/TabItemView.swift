@@ -45,6 +45,18 @@ final class TabItemView: NSView {
     private var hintNumber: Int?
     private var key = false
     private var chrome = TabStripChrome(theme: nil, opacity: 1, key: false, appearance: .currentDrawing())
+    private var closePosition = TabStripPreferences.closeButtonPositionDefault
+    private var titleAlignment = TabStripPreferences.titleAlignmentDefault
+    /// Close button on the left reserves a fixed 32 pt leading slot, whatever
+    /// the title alignment. Sidebar rows are unaffected by either setting.
+    private var closesOnLeft: Bool {
+        !isSidebarRow && closePosition == .left
+    }
+    /// Icon stack and title centred as a group within the strip cell.
+    /// Sidebar rows are unaffected.
+    private var centersContent: Bool {
+        !isSidebarRow && titleAlignment == .center
+    }
     private let accessibleClose = TabCloseAccessibilityElement()
     override func accessibilityChildren() -> [Any]? {
         [accessibleClose]
@@ -151,6 +163,8 @@ final class TabItemView: NSView {
         }
         titleField.stringValue = tab.title
         toolTip = tab.title
+        closePosition = preferences.closeButtonPosition
+        titleAlignment = preferences.titleAlignment
         iconCount = min(isSidebarRow ? 3 : 5, min(preferences.iconCount, tab.loadedWorkspace?.controllers.count ?? 0))
         icon.isHidden = iconCount == 0
         if let workspace = tab.loadedWorkspace, iconCount > 0 {
@@ -281,7 +295,7 @@ final class TabItemView: NSView {
         hint.textColor = .secondaryLabelColor
         hint.layer?.borderColor = NSColor.secondaryLabelColor.withAlphaComponent(0.3).cgColor
         divider.layer?.backgroundColor = NSColor.separatorColor.cgColor
-        statusIndicatorHost.isHidden = !closeButton.isHidden || hintNumber != nil
+        statusIndicatorHost.isHidden = closesOnLeft ? hintNumber != nil : !closeButton.isHidden || hintNumber != nil
         needsLayout = true
     }
 
@@ -290,13 +304,41 @@ final class TabItemView: NSView {
         rowSelection.frame = bounds.insetBy(dx: 0, dy: 1)
         hover.frame = bounds.insetBy(dx: 0, dy: isSidebarRow ? 1 : 0)
         let stackWidth = iconCount > 0 ? (isSidebarRow ? 24 : 24 + CGFloat(iconCount - 1) * 6) : 0
-        icon.frame = NSRect(x: isSidebarRow ? 9 : 10.5, y: 4, width: stackWidth, height: 24)
-        let start: CGFloat = isSidebarRow ? (iconCount == 0 ? 11 : 38) : (iconCount == 0 ? 16.5 : (iconCount == 1 ? 44 : 42.5 + CGFloat(iconCount - 1) * 6))
-        let accessory: CGFloat =
-            hintNumber != nil
-                ? 38
-                : (!closeButton.isHidden || workingDots.visible ? 32 : 10.5)
-        titleClip.frame = NSRect(x: start, y: 7, width: max(0, bounds.width - start - accessory), height: 18)
+        let start: CGFloat
+        if isSidebarRow {
+            icon.frame = NSRect(x: 9, y: 4, width: stackWidth, height: 24)
+            start = iconCount == 0 ? 11 : 38
+            let accessory: CGFloat =
+                hintNumber != nil
+                    ? 38
+                    : (!closeButton.isHidden || workingDots.visible ? 32 : 10.5)
+            titleClip.frame = NSRect(x: start, y: 7, width: max(0, bounds.width - start - accessory), height: 18)
+        } else {
+            let lead: CGFloat = closesOnLeft ? 32 : (iconCount == 0 ? 16.5 : 10.5)
+            let trail: CGFloat =
+                hintNumber != nil
+                    ? 38
+                    : ((!closesOnLeft && !closeButton.isHidden) || workingDots.visible ? 32 : 10.5)
+            let gap: CGFloat = iconCount == 0 ? 0 : (iconCount == 1 ? 9.5 : 8)
+            let fixed = stackWidth + gap
+            let room = max(0, bounds.width - lead - trail - fixed)
+            let natural = editor != nil ? room : ceil(titleField.intrinsicContentSize.width)
+            let titleWidth = min(natural, room)
+            let group = fixed + titleWidth
+            var x = lead
+            if centersContent {
+                x = (bounds.width - group) / 2
+                x = min(x, bounds.width - trail - group)
+                x = max(x, lead)
+            }
+            if stackWidth > 0 {
+                x = max(10.5, min(x, bounds.width - 10.5 - stackWidth))
+            }
+            x = (x * 2).rounded() / 2
+            icon.frame = NSRect(x: x, y: 4, width: stackWidth, height: 24)
+            start = x + fixed
+            titleClip.frame = NSRect(x: start, y: 7, width: max(0, bounds.width - trail - start), height: 18)
+        }
         titleField.frame = NSRect(
             x: 0, y: 0, width: max(titleClip.bounds.width, titleField.intrinsicContentSize.width), height: 18
         )
@@ -313,7 +355,9 @@ final class TabItemView: NSView {
             (titleField.frame.width > titleClip.bounds.width ? NSColor.clear : .black).cgColor,
         ]
         CATransaction.commit()
-        closeButton.frame = NSRect(x: bounds.width - 27, y: 6, width: 20, height: 20)
+        closeButton.frame = closesOnLeft
+            ? NSRect(x: 7, y: 6, width: 20, height: 20)
+            : NSRect(x: bounds.width - 27, y: 6, width: 20, height: 20)
         if let window {
             accessibleClose.setAccessibilityFrame(window.convertToScreen(convert(closeButton.frame, to: nil)))
         }
@@ -321,7 +365,7 @@ final class TabItemView: NSView {
         statusIndicatorHost.frame = NSRect(x: bounds.width - 27, y: 8, width: 16.5, height: 16)
         // Index zero is the front card, even when the fan has several tiles.
         badgeHost.frame = NSRect(
-            x: iconCount > 0 ? 23 : 4,
+            x: isSidebarRow ? (iconCount > 0 ? 23 : 4) : (iconCount > 0 ? icon.frame.minX + 12.5 : start - 12.5),
             y: isSidebarRow ? 1 + CGFloat(max(0, iconCount - 1)) * 1.25 : 2,
             width: 13,
             height: 13
@@ -336,6 +380,14 @@ final class TabItemView: NSView {
         mute.frame = NSRect(x: bounds.width - 41, y: 10, width: 12, height: 12)
         divider.frame = NSRect(x: bounds.width - 1, y: 7, width: 1, height: 18)
         editor?.frame = NSRect(x: start - 2, y: 5, width: max(20, bounds.width - start - 26), height: 22)
+        if closesOnLeft {
+            let covered = !closeButton.isHidden
+            icon.isHidden = iconCount == 0 || (covered && icon.frame.intersects(closeButton.frame))
+            badgeHost.isHidden = covered && badgeHost.frame.intersects(closeButton.frame)
+        } else {
+            icon.isHidden = iconCount == 0
+            badgeHost.isHidden = false
+        }
     }
 
     override func updateTrackingAreas() {

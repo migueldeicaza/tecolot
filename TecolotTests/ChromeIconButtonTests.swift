@@ -242,6 +242,182 @@ struct ChromeIconButtonTests {
         #expect(!cell.closeButton.hoverState.highlighted)
     }
 
+    @Test func leftCloseButtonSitsInTheReservedLeadingSlot() {
+        let tab = TerminalTab(startsProcesses: false)
+        let cell = TabItemView(tab: tab, controller: nil)
+        cell.frame = NSRect(x: 0, y: 0, width: 200, height: 32)
+        var preferences = TabStripPreferences()
+        preferences.closeButtonPosition = .left
+        preferences.iconCount = 0
+        cell.configure(
+            selected: true, key: false,
+            chrome: TabStripChrome(theme: nil, opacity: 1, key: false, appearance: cell.effectiveAppearance),
+            preferences: preferences
+        )
+        cell.layoutSubtreeIfNeeded()
+        #expect(cell.closeButton.frame.minX == 7)
+    }
+
+    @Test func leftCloseButtonCentersAShortTitleWithTheIconAsAGroup() throws {
+        let tab = TerminalTab(startsProcesses: false)
+        tab.customName = "Hi"
+        let cell = TabItemView(tab: tab, controller: nil)
+        cell.frame = NSRect(x: 0, y: 0, width: 240, height: 32)
+        var preferences = TabStripPreferences()
+        preferences.closeButtonPosition = .left
+        preferences.titleAlignment = .center
+        preferences.iconCount = 0
+        cell.configure(
+            selected: true, key: false,
+            chrome: TabStripChrome(theme: nil, opacity: 1, key: false, appearance: cell.effectiveAppearance),
+            preferences: preferences
+        )
+        cell.layoutSubtreeIfNeeded()
+        let titleStart = try #require(cell.titleField.superview?.frame.minX)
+        let titleWidth = cell.titleField.intrinsicContentSize.width
+        let groupMid = (cell.icon.frame.minX + (titleStart + titleWidth)) / 2
+        #expect(abs(groupMid - cell.bounds.midX) <= 1)
+    }
+
+    @Test func leftCloseButtonKeepsALongTitleWithinTheReservedBounds() throws {
+        let tab = TerminalTab(startsProcesses: false)
+        tab.customName = String(repeating: "Verbose Tab Title ", count: 10)
+        let cell = TabItemView(tab: tab, controller: nil)
+        cell.frame = NSRect(x: 0, y: 0, width: 200, height: 32)
+        var preferences = TabStripPreferences()
+        preferences.closeButtonPosition = .left
+        preferences.titleAlignment = .center
+        preferences.iconCount = 0
+        cell.configure(
+            selected: true, key: false,
+            chrome: TabStripChrome(theme: nil, opacity: 1, key: false, appearance: cell.effectiveAppearance),
+            preferences: preferences
+        )
+        cell.layoutSubtreeIfNeeded()
+        let clipFrame = try #require(cell.titleField.superview?.frame)
+        #expect(clipFrame.minX >= 32 - 0.5)
+        #expect(clipFrame.maxX <= cell.bounds.width - 10.5 + 0.5)
+    }
+
+    @Test func leftCloseButtonCentersTheIconWithTheTitleAndKeepsItInsideNarrowTabs() throws {
+        let tab = TerminalTab(startsProcesses: false)
+        tab.customName = "Hi"
+        let cell = TabItemView(tab: tab, controller: nil)
+        var preferences = TabStripPreferences()
+        preferences.closeButtonPosition = .left
+        preferences.titleAlignment = .center
+        preferences.iconCount = 1
+        cell.frame = NSRect(x: 0, y: 0, width: 240, height: 32)
+        cell.configure(
+            selected: true, key: false,
+            chrome: TabStripChrome(theme: nil, opacity: 1, key: false, appearance: cell.effectiveAppearance),
+            preferences: preferences
+        )
+        cell.layoutSubtreeIfNeeded()
+        try #require(!cell.icon.isHidden)
+        let titleStart = try #require(cell.titleField.superview?.frame.minX)
+        // The icon keeps today's 9.5 pt gap to the title and clears the close slot.
+        #expect(titleStart - cell.icon.frame.maxX == 9.5)
+        #expect(cell.icon.frame.minX >= 32)
+        let groupMid = (cell.icon.frame.minX + titleStart + cell.titleField.intrinsicContentSize.width) / 2
+        #expect(abs(groupMid - cell.bounds.midX) <= 1)
+
+        // The narrowest strip cell: the icon stays inside the tab.
+        cell.frame = NSRect(x: 0, y: 0, width: 66, height: 32)
+        cell.needsLayout = true
+        cell.layoutSubtreeIfNeeded()
+        #expect(cell.icon.frame.minX >= 10.5)
+        #expect(cell.icon.frame.maxX <= cell.bounds.width - 10.5)
+    }
+
+    @Test func rightCloseButtonKeepsTodaysLayout() throws {
+        let tab = TerminalTab(startsProcesses: false)
+        let cell = TabItemView(tab: tab, controller: nil)
+        cell.frame = NSRect(x: 0, y: 0, width: 200, height: 32)
+        var preferences = TabStripPreferences()
+        preferences.closeButtonPosition = .right
+        preferences.titleAlignment = .left
+        preferences.iconCount = 0
+        cell.configure(
+            selected: true, key: false,
+            chrome: TabStripChrome(theme: nil, opacity: 1, key: false, appearance: cell.effectiveAppearance),
+            preferences: preferences
+        )
+        cell.layoutSubtreeIfNeeded()
+        #expect(cell.closeButton.frame.minX == cell.bounds.width - 27)
+        let titleStart = try #require(cell.titleField.superview?.frame.minX)
+        #expect(titleStart == 16.5)
+
+        preferences.iconCount = 1
+        cell.configure(
+            selected: true, key: false,
+            chrome: TabStripChrome(theme: nil, opacity: 1, key: false, appearance: cell.effectiveAppearance),
+            preferences: preferences
+        )
+        cell.layoutSubtreeIfNeeded()
+        #expect(cell.icon.frame.minX == 10.5)
+        let titleStartWithIcon = try #require(cell.titleField.superview?.frame.minX)
+        #expect(titleStartWithIcon == 44)
+    }
+
+    @Test func leftAlignedCloseLeftReservesTheLeadingSlotForTheIconAndTitle() throws {
+        let tab = TerminalTab(startsProcesses: false)
+        let cell = TabItemView(tab: tab, controller: nil)
+        cell.frame = NSRect(x: 0, y: 0, width: 200, height: 32)
+        var preferences = TabStripPreferences()
+        preferences.closeButtonPosition = .left
+        preferences.titleAlignment = .left
+        preferences.iconCount = 0
+        cell.configure(
+            selected: true, key: false,
+            chrome: TabStripChrome(theme: nil, opacity: 1, key: false, appearance: cell.effectiveAppearance),
+            preferences: preferences
+        )
+        cell.layoutSubtreeIfNeeded()
+        let titleStart = try #require(cell.titleField.superview?.frame.minX)
+        #expect(titleStart == 32)
+
+        preferences.iconCount = 1
+        cell.configure(
+            selected: true, key: false,
+            chrome: TabStripChrome(theme: nil, opacity: 1, key: false, appearance: cell.effectiveAppearance),
+            preferences: preferences
+        )
+        cell.layoutSubtreeIfNeeded()
+        #expect(cell.icon.frame.minX == 32)
+        let titleStartWithIcon = try #require(cell.titleField.superview?.frame.minX)
+        #expect(titleStartWithIcon == 65.5)
+
+        // The narrowest strip cell: the icon slides under the close slot rather than leave the tab.
+        cell.frame = NSRect(x: 0, y: 0, width: 66, height: 32)
+        cell.needsLayout = true
+        cell.layoutSubtreeIfNeeded()
+        #expect(cell.icon.frame.minX >= 10.5)
+        #expect(cell.icon.frame.maxX <= cell.bounds.width - 10.5)
+    }
+
+    @Test func rightCloseButtonCentersAShortTitle() throws {
+        let tab = TerminalTab(startsProcesses: false)
+        tab.customName = "Hi"
+        let cell = TabItemView(tab: tab, controller: nil)
+        cell.frame = NSRect(x: 0, y: 0, width: 240, height: 32)
+        var preferences = TabStripPreferences()
+        preferences.closeButtonPosition = .right
+        preferences.titleAlignment = .center
+        preferences.iconCount = 0
+        cell.configure(
+            selected: true, key: false,
+            chrome: TabStripChrome(theme: nil, opacity: 1, key: false, appearance: cell.effectiveAppearance),
+            preferences: preferences
+        )
+        cell.layoutSubtreeIfNeeded()
+        #expect(cell.closeButton.frame.minX == cell.bounds.width - 27)
+        let titleStart = try #require(cell.titleField.superview?.frame.minX)
+        let titleWidth = cell.titleField.intrinsicContentSize.width
+        let titleMid = titleStart + titleWidth / 2
+        #expect(abs(titleMid - cell.bounds.midX) <= 1)
+    }
+
     @Test func selectionSurfaceAnimatesGlassSublayerWithBoundsChange() {
         let surface = TabSelectionSurfaceView(frame: NSRect(x: 0, y: 0, width: 120, height: 32))
         surface.move(to: NSRect(x: 10, y: 0, width: 120, height: 32), animated: false)

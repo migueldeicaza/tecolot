@@ -295,6 +295,9 @@ struct TabStripIntegrationTests {
         let cell = TabItemView(tab: TerminalTab(workspace: workspace), controller: nil)
         cell.frame = NSRect(x: 0, y: 0, width: 242, height: 32)
         var preferences = TabStripPreferences()
+        // Hosted tests read the debug app's own defaults, so pin the layout settings.
+        preferences.closeButtonPosition = .right
+        preferences.titleAlignment = .left
         let origins: [CGFloat] = [16.5, 44, 48.5, 54.5, 60.5, 66.5]
         for count in 0...5 {
             preferences.iconCount = count
