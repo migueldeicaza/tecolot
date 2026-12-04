@@ -18,5 +18,38 @@
 	<true/>
 	<key>OSAScriptingDefinition</key>
 	<string>Tecolot.sdef</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>New Tecolot Window Here</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>openWindowHere</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.folder</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>New Tecolot Tab Here</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>openTabHere</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.folder</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

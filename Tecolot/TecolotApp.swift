@@ -13,9 +13,11 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var didEnsureStartupWindow = false
+    private let folderServiceProvider = FolderServiceProvider()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
+        NSApp.servicesProvider = folderServiceProvider
         _ = SecureKeyboardEntry.shared
         CrashReporting.finishLaunch()
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
