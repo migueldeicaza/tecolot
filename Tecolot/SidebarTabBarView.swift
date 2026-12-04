@@ -73,7 +73,6 @@ final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDel
         outline.delegate = self
         outline.sidebar = self
         outline.setAccessibilityLabel("Groups and tabs")
-        outline.registerForDraggedTypes([TabDropPayload.pasteboardType])
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
         scroll.contentInsets = .init()
@@ -822,60 +821,6 @@ final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDel
             reload()
         }
     }
-
-    /// Resolves an AppKit dragging session originating from `HorizontalTabBarView`.
-    private func resolveAppKitDrag(_ info: any NSDraggingInfo) -> (TerminalTabGroup, TerminalTab)? {
-        guard
-            info.draggingSource is TabDragController || info.draggingSource is SidebarTabBarView,
-            let data = info.draggingPasteboard.data(forType: TabDropPayload.pasteboardType), let payload = TabDropPayload(data: data),
-            let source = controller?.manager.groups.first(where: {
-                $0.id == payload.groupID
-            }),
-            let tab = source.tabs.first(where: {
-                $0.id == payload.tabID
-            }) else {
-            return nil
-        }
-        return (source, tab)
-    }
-
-    func handleAppKitDragUpdated(_ info: any NSDraggingInfo) -> NSDragOperation {
-        guard let window, let (source, tab) = resolveAppKitDrag(info) else {
-            dragCoordinator.endExternalPreview(commit: false)
-            return []
-        }
-        let screenPoint = window.convertPoint(toScreen: info.draggingLocation)
-        dragCoordinator.updateExternalPreview(
-            tab: tab,
-            sourceGroup: source,
-            screenPoint: screenPoint,
-            showsLiftedRow: false
-        )
-        return .move
-    }
-
-    func handleAppKitDragExited() {
-        dragCoordinator.endExternalPreview(commit: false)
-    }
-
-    func handleAppKitDragAccepts(_ info: any NSDraggingInfo) -> Bool {
-        resolveAppKitDrag(info) != nil
-    }
-
-    func handleAppKitDragPerform(_ info: any NSDraggingInfo) -> Bool {
-        guard let window, let (source, tab) = resolveAppKitDrag(info) else {
-            dragCoordinator.endExternalPreview(commit: false)
-            return false
-        }
-        let screenPoint = window.convertPoint(toScreen: info.draggingLocation)
-        dragCoordinator.updateExternalPreview(
-            tab: tab,
-            sourceGroup: source,
-            screenPoint: screenPoint,
-            showsLiftedRow: false
-        )
-        return dragCoordinator.endExternalPreview(commit: true)
-    }
 }
 
 /// Group controls remain available through the outline and the context menu.
@@ -1168,52 +1113,6 @@ final class SidebarOutlineView: NSOutlineView {
     }
     override func frameOfOutlineCell(atRow row: Int) -> NSRect {
         .zero
-    }
-
-    // Intercept incoming TabDropPayload drags (from HorizontalTabBarView) directly so
-    // NSOutlineView never draws its default blue insertion line and instead previews live displacement.
-    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        if sender.draggingPasteboard.types?.contains(TabDropPayload.pasteboardType) == true {
-            return sidebar?.handleAppKitDragUpdated(sender) ?? []
-        }
-        return super.draggingEntered(sender)
-    }
-
-    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        if sender.draggingPasteboard.types?.contains(TabDropPayload.pasteboardType) == true {
-            return sidebar?.handleAppKitDragUpdated(sender) ?? []
-        }
-        return super.draggingUpdated(sender)
-    }
-
-    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
-        if sender?.draggingPasteboard.types?.contains(TabDropPayload.pasteboardType) == true {
-            sidebar?.handleAppKitDragExited()
-            return
-        }
-        super.draggingExited(sender)
-    }
-
-    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        if sender.draggingPasteboard.types?.contains(TabDropPayload.pasteboardType) == true {
-            return sidebar?.handleAppKitDragAccepts(sender) ?? false
-        }
-        return super.prepareForDragOperation(sender)
-    }
-
-    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        if sender.draggingPasteboard.types?.contains(TabDropPayload.pasteboardType) == true {
-            return sidebar?.handleAppKitDragPerform(sender) ?? false
-        }
-        return super.performDragOperation(sender)
-    }
-
-    override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
-        if sender?.draggingPasteboard.types?.contains(TabDropPayload.pasteboardType) == true {
-            sidebar?.handleAppKitDragExited()
-            return
-        }
-        super.concludeDragOperation(sender)
     }
 }
 

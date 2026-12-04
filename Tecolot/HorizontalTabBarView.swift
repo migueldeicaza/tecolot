@@ -8,6 +8,8 @@ final class HorizontalTabBarView: NSView {
     weak var activityManager: TerminalWindowManager?
     let groupButton = GroupButton()
     let scroll = TabScrollView()
+    let placeholderOverlay = SidebarDragOverlayView(clipsToBounds: true)
+    let dragOverlay = SidebarDragOverlayView(clipsToBounds: false)
     private let track = TabTrackView()
     let selectionSurface = TabSelectionSurfaceView()
     let theme = ThemeTitlebarControl()
@@ -24,11 +26,20 @@ final class HorizontalTabBarView: NSView {
     private var activityPreferences = ProgramActivitySettings.shared.value
     private var terminalTheme: TerminalTheme?
     private var opacity = 1.0
+    var currentTheme: TerminalTheme? {
+        terminalTheme
+    }
+    var currentPreferences: TabStripPreferences {
+        preferences
+    }
     private var observers: [NSObjectProtocol] = []
     private var flagsMonitor: Any?
     private var hintTask: Task<Void, Never>?
     private var hintsShown = false
     private var reflow = false
+    private var suppressNextReflow = false
+    private var hoverSuppressed = false
+    private var pendingConfigureGroup: TerminalTabGroup?
     private var inserted = Set<UUID>()
     private var mouseSelection = false
     private var lastSelection: UUID?
@@ -37,6 +48,8 @@ final class HorizontalTabBarView: NSView {
     private var groupName = ""
     private var placeholderIndex: Int?
     private var placeholderTab: UUID?
+    private var showsDropIndicator = true
+    private var hidesPlaceholderCell = false
     private let dropIndicator = NSView()
     override var isFlipped: Bool {
         true
@@ -81,6 +94,7 @@ final class HorizontalTabBarView: NSView {
         scroll.documentView = track
         scroll.viewportChanged = { [weak self] in
             self?.updateDrawingVisibility()
+            self?.dragController.handleScrollChanged()
         }
         groupButton.cell = GroupSelectorCell()
         groupButton.isBordered = false
@@ -120,7 +134,7 @@ final class HorizontalTabBarView: NSView {
         for button in [zoom, add, commandPaletteButton, activityButton] {
             button.isBordered = false
         }
-        for view in [groupButton, scroll, theme, zoom, add, commandPaletteButton, activityButton] {
+        for view in [groupButton, scroll, placeholderOverlay, dragOverlay, theme, zoom, add, commandPaletteButton, activityButton] {
             addSubview(view)
         }
         dropIndicator.wantsLayer = true
@@ -128,7 +142,6 @@ final class HorizontalTabBarView: NSView {
         dropIndicator.layer?.cornerRadius = 1.5
         dropIndicator.isHidden = true
         track.addSubview(dropIndicator)
-        registerForDraggedTypes([TabDropPayload.pasteboardType])
         setAccessibilityRole(.group)
         setAccessibilityLabel("Tabs")
         for name in [
@@ -268,10 +281,17 @@ final class HorizontalTabBarView: NSView {
         let count = statuses.filter(\.unseen).count
         activityButton.setAccessibilityValue(TabStatus.activityAccessibilityValue(count: count))
     }
-    private var chromeBackground: NSColor {
+    func currentChrome() -> TabStripChrome {
         TabStripChrome(
-            theme: terminalTheme, opacity: opacity, key: window?.isKeyWindow == true, appearance: effectiveAppearance
-        ).bar
+            theme: terminalTheme,
+            opacity: opacity,
+            key: window?.isKeyWindow == true,
+            appearance: effectiveAppearance
+        )
+    }
+
+    private var chromeBackground: NSColor {
+        currentChrome().bar
     }
     /// Toggles the shared Activity popup for the button and Command-period shortcut.
     @objc func toggleActivity() {
@@ -286,11 +306,20 @@ final class HorizontalTabBarView: NSView {
     }
 
     func configure(group: TerminalTabGroup) {
+        if dragController.isActive {
+            if !dragController.draggedTabStillExists() {
+                dragController.cancel(animated: false)
+            } else {
+                pendingConfigureGroup = group
+                return
+            }
+        }
         groupName = group.name
         refreshGroupCaption()
         let previous = cells
         let ids = group.tabs.map(\.id)
-        reflow = previous.map(\.tab.id) != ids && !previous.isEmpty
+        reflow = !suppressNextReflow && previous.map(\.tab.id) != ids && !previous.isEmpty
+        suppressNextReflow = false
         for cell in previous where !ids.contains(cell.tab.id) {
             if motion == .immediate {
                 cell.removeFromSuperview()
@@ -348,6 +377,8 @@ final class HorizontalTabBarView: NSView {
         activityBadge.frame = NSRect(x: 19, y: 3, width: 13, height: 13)
         let start = groupButton.frame.maxX + 8
         scroll.frame = NSRect(x: start, y: 7, width: max(0, activityStart - start - 8), height: 32)
+        placeholderOverlay.frame = scroll.frame
+        dragOverlay.frame = scroll.frame
         let geometry = stripLayout
         let extraGap = placeholderTab.map { id in
             cells.contains {
@@ -369,7 +400,7 @@ final class HorizontalTabBarView: NSView {
                     $0.tab.id != dragged
                 }
                 if cell.tab.id == dragged {
-                    cell.alphaValue = 0.25
+                    cell.alphaValue = hidesPlaceholderCell ? 0 : 0.25
                     destination.origin.x = CGFloat(boundary) * geometry.step
                 } else if
                     let position = remaining.firstIndex(where: {
@@ -438,7 +469,7 @@ final class HorizontalTabBarView: NSView {
         if let placeholderIndex {
             dropIndicator.frame = NSRect(x: CGFloat(placeholderIndex) * geometry.step, y: 3, width: 3, height: 26)
         }
-        dropIndicator.isHidden = placeholderIndex == nil
+        dropIndicator.isHidden = placeholderIndex == nil || !showsDropIndicator
         scroll.updateFade()
         lastViewportWidth = geometry.available
         inserted = []
@@ -570,9 +601,16 @@ final class HorizontalTabBarView: NSView {
         })
         return menu
     }
-    func showDrop(at index: Int?, tabID: UUID? = nil) {
+    func showDrop(
+        at index: Int?,
+        tabID: UUID? = nil,
+        showsIndicator: Bool = true,
+        hidesDraggedCell: Bool = false
+    ) {
         placeholderIndex = index
         placeholderTab = tabID
+        showsDropIndicator = showsIndicator
+        hidesPlaceholderCell = hidesDraggedCell
         if index == nil {
             cells.forEach {
                 $0.alphaValue = 1
@@ -581,21 +619,63 @@ final class HorizontalTabBarView: NSView {
         reflow = true
         needsLayout = true
     }
+
+    func setHoverSuppressed(_ suppressed: Bool) {
+        guard hoverSuppressed != suppressed else {
+            return
+        }
+        hoverSuppressed = suppressed
+        for cell in cells {
+            cell.isHoverSuppressed = suppressed
+        }
+        updateDividers()
+    }
+
+    func slotFrameInOverlay(at index: Int, in overlay: NSView) -> NSRect {
+        let geometry = stripLayout
+        let clamped = max(0, min(max(0, cells.count), index))
+        let frameInTrack = geometry.frame(at: clamped)
+        return overlay.convert(frameInTrack, from: track)
+    }
+
+    func xInTrack(fromScreen screenPoint: NSPoint) -> CGFloat? {
+        guard let window else {
+            return nil
+        }
+        return track.convert(window.convertPoint(fromScreen: screenPoint), from: nil).x
+    }
+
+    func scrollHorizontally(by delta: CGFloat) -> Bool {
+        let maximum = max(0, track.frame.width - scroll.bounds.width)
+        guard maximum > 0 else {
+            return false
+        }
+        let current = scroll.contentView.bounds.minX
+        let next = max(0, min(maximum, current + delta))
+        guard abs(next - current) > 0.1 else {
+            return false
+        }
+        scroll.contentView.scroll(to: NSPoint(x: next, y: 0))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        return true
+    }
+
+    func finishDragLifecycle(suppressNextReflow: Bool = false) {
+        self.suppressNextReflow = suppressNextReflow
+        let pending = pendingConfigureGroup
+        pendingConfigureGroup = nil
+        if let pending {
+            configure(group: pending)
+        } else {
+            self.suppressNextReflow = false
+        }
+    }
     func dropIndex(screenPoint: NSPoint) -> Int {
         guard let window else {
             return cells.count
         }
         let local = track.convert(window.convertPoint(fromScreen: screenPoint), from: nil)
         return stripLayout.insertionIndex(at: local.x)
-    }
-    func autoscrollDrop(screenPoint: NSPoint) {
-        guard let window else {
-            return
-        }
-        let point = scroll.convert(window.convertPoint(fromScreen: screenPoint), from: nil)
-        let delta: CGFloat = point.x < 24 ? -12 : point.x > scroll.bounds.width - 24 ? 12 : 0
-        let maximum = max(0, track.frame.width - scroll.bounds.width)
-        scroll.contentView.scroll(to: NSPoint(x: max(0, min(maximum, scroll.contentView.bounds.minX + delta)), y: 0))
     }
     @objc private func groups() {
         controller?.showGroups()
@@ -612,24 +692,6 @@ final class HorizontalTabBarView: NSView {
         } else {
             window?.performDrag(with: event)
         }
-    }
-    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        dragController.update(sender)
-    }
-    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        dragController.update(sender)
-    }
-    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
-        showDrop(at: nil)
-    }
-    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        dragController.accepts(sender)
-    }
-    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        dragController.drop(sender)
-    }
-    override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
-        showDrop(at: nil)
     }
 }
 

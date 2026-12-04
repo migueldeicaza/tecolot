@@ -51,14 +51,6 @@ struct TabStripLayoutTests {
         #expect(layout.insertionIndex(at: 10000) == 20)
     }
 
-    @Test func pasteboardPayloadRoundTripRejectsInvalidOrIncompleteData() throws {
-        let original = TabDropPayload(groupID: UUID(), tabID: UUID())
-        #expect(TabDropPayload.typeName == "com.tirania.tecolot.tab")
-        #expect(TabDropPayload(data: try #require(original.data)) == original)
-        #expect(TabDropPayload(data: Data("{}".utf8)) == nil)
-        #expect(TabDropPayload(data: Data("not json".utf8)) == nil)
-    }
-
     @Test func reduceMotionNeverChoosesMovingLayout() {
         #expect(TabAnimationPolicy.layout(reduceMotion: false, style: "natural") == .moving)
         #expect(TabAnimationPolicy.layout(reduceMotion: false, style: "snappy") == .moving)

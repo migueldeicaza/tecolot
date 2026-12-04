@@ -222,7 +222,7 @@ final class TabItemView: NSView {
         setAccessibilityValue(currentStatus.accessibilityValue)
         configureStatus()
         setAccessibilitySelected(selected)
-        rowSelection.isHidden = !isSidebarRow || (!selected && !isDragLifted)
+        rowSelection.isHidden = isDragLifted ? false : (!isSidebarRow || !selected)
         rowSelection.apply(chrome: chrome, key: key || isDragLifted)
         if isDragLifted {
             let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -232,10 +232,10 @@ final class TabItemView: NSView {
         needsLayout = true
     }
 
-    /// Configures lifted drag presentation for the floating row inside the sidebar drag overlay.
+    /// Configures lifted drag presentation for the floating tab inside a drag overlay.
     func setDragLifted(_ lifted: Bool, animated: Bool) {
         isDragLifted = lifted
-        rowSelection.isHidden = !isSidebarRow || (!isSelected && !lifted)
+        rowSelection.isHidden = lifted ? false : (!isSidebarRow || !isSelected)
         rowSelection.apply(chrome: chrome, key: key || lifted)
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         rowSelection.setDragElevated(lifted, key: key, dark: dark, animated: animated)
@@ -521,7 +521,7 @@ final class TabItemView: NSView {
         pendingSidebarSelect = false
         isPressed = false
         updateAppearance()
-        bar?.dragController.begin(tab: tab, cell: self, event: start)
+        bar?.dragController.begin(tab: tab, cell: self, downEvent: start, currentEvent: event)
         sidebar?.beginInteractiveDrag(tab: tab, cell: self, downEvent: start, currentEvent: event)
     }
     override func otherMouseDown(with event: NSEvent) {

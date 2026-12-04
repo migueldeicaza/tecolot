@@ -93,11 +93,19 @@ final class DetachedTabPlaceholderView: NSView {
     override func layout() {
         super.layout()
         pill.frame = bounds.insetBy(dx: 0, dy: 1)
-        let hasIcon = !iconView.isHidden
-        iconView.frame = NSRect(x: 9, y: 4, width: hasIcon ? 24 : 0, height: 24)
-        let textStart: CGFloat = hasIcon ? 38 : 11
-        titleField.frame = NSRect(x: textStart, y: 7, width: max(0, bounds.width - textStart - 32), height: 18)
-        returnGlyph.frame = NSRect(x: bounds.width - 25, y: 9, width: 15, height: 14)
+        let compact = bounds.width < 92
+        let showIcon = !iconView.isHidden && !compact
+        iconView.alphaValue = showIcon ? 0.42 : 0
+        iconView.frame = NSRect(x: 9, y: 4, width: showIcon ? 24 : 0, height: 24)
+        let textStart: CGFloat = showIcon ? 38 : 11
+        let textWidth = max(0, bounds.width - textStart - 30)
+        titleField.isHidden = textWidth < 12
+        titleField.frame = NSRect(x: textStart, y: 7, width: textWidth, height: 18)
+        if bounds.width < 46 {
+            returnGlyph.frame = NSRect(x: (bounds.width - 15) / 2, y: 9, width: 15, height: 14)
+        } else {
+            returnGlyph.frame = NSRect(x: bounds.width - 25, y: 9, width: 15, height: 14)
+        }
     }
 }
 
@@ -150,6 +158,7 @@ final class TabTearOffPreviewView: NSView {
     private let snapshotView = NSImageView()
     private let placeholderHeader = FlippedPreviewContainer()
     private let placeholderTitle = NSTextField(labelWithString: "")
+    private var isCompactChip = false
 
     override var isFlipped: Bool {
         true
@@ -207,10 +216,13 @@ final class TabTearOffPreviewView: NSView {
         theme: TerminalTheme?,
         appearance: NSAppearance,
         preferences: TabStripPreferences,
-        scale: CGFloat
+        scale: CGFloat,
+        compactChip: Bool = false
     ) {
         self.appearance = appearance
+        self.isCompactChip = compactChip
         let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        card.layer?.cornerRadius = compactChip ? 12 : 14
         card.layer?.backgroundColor = chrome.bar.cgColor
         card.layer?.borderColor = NSColor.labelColor.withAlphaComponent(dark ? 0.16 : 0.10).cgColor
 
@@ -232,20 +244,27 @@ final class TabTearOffPreviewView: NSView {
             iconView.isHidden = true
         }
 
-        let terminalBackground = TerminalWindowAppearance.background(theme: theme, opacity: 1)
-        bodyContainer.layer?.backgroundColor = terminalBackground.cgColor
-        bodyContainer.layer?.borderColor = chrome.hairline.cgColor
+        bodyContainer.isHidden = compactChip
+        if !compactChip {
+            let terminalBackground = TerminalWindowAppearance.background(theme: theme, opacity: 1)
+            bodyContainer.layer?.backgroundColor = terminalBackground.cgColor
+            bodyContainer.layer?.borderColor = chrome.hairline.cgColor
 
-        if let snapshot {
-            snapshotView.image = snapshot
-            snapshotView.isHidden = false
-            placeholderHeader.isHidden = true
+            if let snapshot {
+                snapshotView.image = snapshot
+                snapshotView.isHidden = false
+                placeholderHeader.isHidden = true
+            } else {
+                snapshotView.image = nil
+                snapshotView.isHidden = true
+                placeholderHeader.isHidden = false
+                placeholderHeader.layer?.backgroundColor = chrome.selection.withAlphaComponent(0.65).cgColor
+                placeholderTitle.stringValue = tab.title
+            }
         } else {
             snapshotView.image = nil
             snapshotView.isHidden = true
-            placeholderHeader.isHidden = false
-            placeholderHeader.layer?.backgroundColor = chrome.selection.withAlphaComponent(0.65).cgColor
-            placeholderTitle.stringValue = tab.title
+            placeholderHeader.isHidden = true
         }
         needsLayout = true
     }
@@ -254,10 +273,15 @@ final class TabTearOffPreviewView: NSView {
         super.layout()
         card.frame = bounds
         let hasIcon = !iconView.isHidden
-        iconView.frame = NSRect(x: 11, y: 7, width: hasIcon ? 24 : 0, height: 24)
+        let iconY: CGFloat = isCompactChip ? max(0, floor((bounds.height - 24) / 2)) : 7
+        let titleY: CGFloat = isCompactChip ? max(0, floor((bounds.height - 18) / 2)) : 10
+        iconView.frame = NSRect(x: 11, y: iconY, width: hasIcon ? 24 : 0, height: 24)
         let titleStart: CGFloat = hasIcon ? 41 : 14
-        titleField.frame = NSRect(x: titleStart, y: 10, width: max(0, bounds.width - titleStart - 12), height: 18)
+        titleField.frame = NSRect(x: titleStart, y: titleY, width: max(0, bounds.width - titleStart - 12), height: 18)
 
+        guard !isCompactChip else {
+            return
+        }
         let bodyRect = NSRect(
             x: 8,
             y: 38,
@@ -275,8 +299,16 @@ final class TabTearOffPreviewView: NSView {
 /// the floating detached-window tear-off preview panel.
 @MainActor
 final class TabTearOffPreviewController {
+    enum Style: Equatable {
+        /// Full scaled terminal window card shown when releasing over empty space opens a new window.
+        case windowPreview
+        /// Compact floating tab chip shown when dragging a sole tab across windows (no new window on desktop drop).
+        case tabChip
+    }
+
     private var panel: TabTearOffPanel?
     private var previewView: TabTearOffPreviewView?
+    private(set) var currentStyle: Style = .windowPreview
     private(set) var targetSize: NSSize = NSSize(width: 340, height: 360)
     private(set) var grabOffsetX: CGFloat = 100
     private var latestPointerScreenPoint: NSPoint = .zero
@@ -285,6 +317,10 @@ final class TabTearOffPreviewController {
 
     var isVisible: Bool {
         panel?.isVisible == true
+    }
+
+    var isShowingWindowPreview: Bool {
+        isVisible && currentStyle == .windowPreview
     }
 
     var currentFrame: NSRect? {
@@ -752,7 +788,7 @@ final class TabTearOffPreviewController {
 
     /// Computes the preview panel's screen frame anchored to `pointerScreenPoint`.
     func panelFrame(for pointerScreenPoint: NSPoint) -> NSRect {
-        let anchorYFromTop: CGFloat = 20
+        let anchorYFromTop: CGFloat = currentStyle == .tabChip ? targetSize.height / 2 : 20
         let originX = pointerScreenPoint.x - grabOffsetX
         let originY = pointerScreenPoint.y - (targetSize.height - anchorYFromTop)
         return NSRect(x: originX, y: originY, width: targetSize.width, height: targetSize.height)
@@ -788,26 +824,41 @@ final class TabTearOffPreviewController {
         pointerScreenPoint: NSPoint,
         grabFractionX: CGFloat,
         scale: CGFloat,
-        animated: Bool
+        animated: Bool,
+        style: Style = .windowPreview
     ) {
         generation += 1
         let expected = generation
         latestPointerScreenPoint = pointerScreenPoint
         isMorphingIn = false
-        let size = Self.previewSize(for: sourceWindowFrame)
+        currentStyle = style
+
+        let size: NSSize
+        let snapshot: NSImage?
+        switch style {
+        case .windowPreview:
+            size = Self.previewSize(for: sourceWindowFrame)
+            let bodySize = NSSize(width: max(16, size.width - 16), height: max(16, size.height - 46))
+            snapshot = Self.captureSnapshot(
+                for: tab,
+                targetBodySize: bodySize,
+                chrome: chrome,
+                theme: theme,
+                scale: scale
+            )
+            grabOffsetX = min(size.width - 28, max(28, grabFractionX * size.width))
+        case .tabChip:
+            let chipWidth = initialRowScreenFrame.width > 40
+                ? min(240, max(120, round(initialRowScreenFrame.width)))
+                : 180
+            size = NSSize(width: chipWidth, height: 36)
+            snapshot = nil
+            grabOffsetX = min(size.width - 20, max(20, grabFractionX * size.width))
+        }
         targetSize = size
-        grabOffsetX = min(size.width - 28, max(28, grabFractionX * size.width))
 
         let view = previewView ?? TabTearOffPreviewView(frame: NSRect(origin: .zero, size: size))
         view.autoresizingMask = [.width, .height]
-        let bodySize = NSSize(width: max(16, size.width - 16), height: max(16, size.height - 46))
-        let snapshot = Self.captureSnapshot(
-            for: tab,
-            targetBodySize: bodySize,
-            chrome: chrome,
-            theme: theme,
-            scale: scale
-        )
         view.configure(
             tab: tab,
             snapshot: snapshot,
@@ -815,7 +866,8 @@ final class TabTearOffPreviewController {
             theme: theme,
             appearance: appearance,
             preferences: preferences,
-            scale: scale
+            scale: scale,
+            compactChip: style == .tabChip
         )
         view.frame = NSRect(origin: .zero, size: size)
         view.layoutSubtreeIfNeeded()
@@ -844,7 +896,7 @@ final class TabTearOffPreviewController {
                 activePanel.animator().setFrame(destination, display: true)
                 activePanel.animator().alphaValue = 1
             } completionHandler: { [weak self, weak activePanel] in
-                Task { @MainActor in
+                MainActor.assumeIsolated {
                     guard let self, self.generation == expected else {
                         return
                     }
@@ -906,7 +958,7 @@ final class TabTearOffPreviewController {
                 }
                 panel.animator().alphaValue = 0
             } completionHandler: { [weak self, weak panel] in
-                Task { @MainActor in
+                MainActor.assumeIsolated {
                     guard let self, self.generation == expected else {
                         return
                     }

@@ -631,23 +631,23 @@ struct SidebarTabDragTests {
 
         // 1. Source window occludes a lower Tecolot window at the same point.
         let occludedBySource = SidebarTabDragCoordinator.frontmostCandidateIndex(at: pt, candidates: [
-            .init(isSourceWindow: false, isTearOffPanel: true, isVisible: true, isMiniaturized: false, isOnActiveSpace: true, isTecolotWindow: false, frame: overlappingFrame),
-            .init(isSourceWindow: true, isTearOffPanel: false, isVisible: true, isMiniaturized: false, isOnActiveSpace: true, isTecolotWindow: true, frame: overlappingFrame),
-            .init(isSourceWindow: false, isTearOffPanel: false, isVisible: true, isMiniaturized: false, isOnActiveSpace: true, isTecolotWindow: true, frame: overlappingFrame),
+            .init(isSourceWindow: false, isFloatingPanel: true, isVisible: true, isMiniaturized: false, isOnActiveSpace: true, isTecolotWindow: false, frame: overlappingFrame),
+            .init(isSourceWindow: true, isFloatingPanel: false, isVisible: true, isMiniaturized: false, isOnActiveSpace: true, isTecolotWindow: true, frame: overlappingFrame),
+            .init(isSourceWindow: false, isFloatingPanel: false, isVisible: true, isMiniaturized: false, isOnActiveSpace: true, isTecolotWindow: true, frame: overlappingFrame),
         ])
         #expect(occludedBySource == nil)
 
         // 2. A Tecolot window on an inactive Space is never hit-tested.
         let inactiveSpace = SidebarTabDragCoordinator.frontmostCandidateIndex(at: pt, candidates: [
-            .init(isSourceWindow: false, isTearOffPanel: true, isVisible: true, isMiniaturized: false, isOnActiveSpace: true, isTecolotWindow: false, frame: overlappingFrame),
-            .init(isSourceWindow: false, isTearOffPanel: false, isVisible: true, isMiniaturized: false, isOnActiveSpace: false, isTecolotWindow: true, frame: overlappingFrame),
+            .init(isSourceWindow: false, isFloatingPanel: true, isVisible: true, isMiniaturized: false, isOnActiveSpace: true, isTecolotWindow: false, frame: overlappingFrame),
+            .init(isSourceWindow: false, isFloatingPanel: false, isVisible: true, isMiniaturized: false, isOnActiveSpace: false, isTecolotWindow: true, frame: overlappingFrame),
         ])
         #expect(inactiveSpace == nil)
 
-        // 3. Tear-off panel does not occlude a visible active-Space target Tecolot window underneath.
+        // 3. Floating/utility panels do not occlude a visible active-Space target Tecolot window underneath.
         let validTarget = SidebarTabDragCoordinator.frontmostCandidateIndex(at: pt, candidates: [
-            .init(isSourceWindow: false, isTearOffPanel: true, isVisible: true, isMiniaturized: false, isOnActiveSpace: true, isTecolotWindow: false, frame: overlappingFrame),
-            .init(isSourceWindow: false, isTearOffPanel: false, isVisible: true, isMiniaturized: false, isOnActiveSpace: true, isTecolotWindow: true, frame: overlappingFrame),
+            .init(isSourceWindow: false, isFloatingPanel: true, isVisible: true, isMiniaturized: false, isOnActiveSpace: true, isTecolotWindow: false, frame: overlappingFrame),
+            .init(isSourceWindow: false, isFloatingPanel: false, isVisible: true, isMiniaturized: false, isOnActiveSpace: true, isTecolotWindow: true, frame: overlappingFrame),
         ])
         #expect(validTarget == 1)
     }
@@ -779,5 +779,372 @@ struct SidebarTabDragTests {
         let finalFrame = try #require(controller.currentFrame)
         #expect(abs(finalFrame.origin.x - expected.origin.x) < 1)
         #expect(abs(finalFrame.origin.y - expected.origin.y) < 1)
+    }
+
+    // MARK: - Horizontal Tab Bar Drag & Tear-Off Preview Tests
+
+    @Test func horizontalTargetSlotHysteresisAndInsertionMapping() {
+        let step: CGFloat = 120
+        // Staying within ±4 pt of slot 0 (0..120 -> -4..124) does not jump.
+        #expect(TabDragController.targetSlot(forCenterX: 123, currentSlot: 0, count: 3, step: step) == 0)
+        // Crossing past 124 advances to slot 1.
+        #expect(TabDragController.targetSlot(forCenterX: 125, currentSlot: 0, count: 3, step: step) == 1)
+        // Staying within ±4 pt of slot 1 (116..244) does not bounce back.
+        #expect(TabDragController.targetSlot(forCenterX: 118, currentSlot: 1, count: 3, step: step) == 1)
+        #expect(TabDragController.targetSlot(forCenterX: 250, currentSlot: 1, count: 3, step: step) == 2)
+
+        // Verify reorderInsertion matches TabStripLayout.reorderIndex for both directions.
+        let forwardInsertion = TabDragController.reorderInsertion(sourceIndex: 0, targetSlot: 2)
+        #expect(TabStripLayout.reorderIndex(source: 0, insertion: forwardInsertion, count: 3) == 2)
+        let backwardInsertion = TabDragController.reorderInsertion(sourceIndex: 2, targetSlot: 0)
+        #expect(TabStripLayout.reorderIndex(source: 2, insertion: backwardInsertion, count: 3) == 0)
+    }
+
+    @Test func horizontalTabDragShowsLiveTearOffPreviewReattachesReordersAndTearsOff() async throws {
+        let suite = "HorizontalTabDragPreview-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        SidebarPreferences.setStyle(.above, defaults: defaults)
+
+        let manager = TerminalWindowManager(registry: TerminalSessionRegistry())
+        manager.makeWindow = {
+            TerminalWindowController(group: $0, manager: manager, defaults: defaults)
+        }
+        defer { stop(manager) }
+
+        let t0 = live("First")
+        let t1 = live("Second")
+        let t2 = live("Third")
+        let group = manager.newGroup(tab: t0)
+        manager.addTab(t1, to: group)
+        manager.addTab(t2, to: group)
+
+        let owner = try #require(manager.openWindow(group: group) as? TerminalWindowController)
+        let window = try #require(owner.window)
+        window.setFrame(NSRect(x: 200, y: 200, width: 1000, height: 700), display: false)
+        window.contentView?.layoutSubtreeIfNeeded()
+        owner.tabBar.configure(group: group)
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        let cell0 = try #require(owner.tabBar.cells.first { $0.tab === t0 })
+        let cell2 = try #require(owner.tabBar.cells.first { $0.tab === t2 })
+        let cell0InWindow = cell0.convert(NSPoint(x: cell0.bounds.midX, y: cell0.bounds.midY), to: nil)
+        let down = try mouseEvent(.leftMouseDown, location: cell0InWindow, window: window)
+        let draggedStart = try mouseEvent(.leftMouseDragged, location: NSPoint(x: cell0InWindow.x + 6, y: cell0InWindow.y), window: window)
+
+        // 1. Start horizontal drag: live lifted tab appears in dragOverlay and hover is suppressed.
+        owner.tabBar.dragController.begin(tab: t0, cell: cell0, downEvent: down, currentEvent: draggedStart)
+        #expect(owner.tabBar.dragController.isActive)
+        #expect(owner.tabBar.dragOverlay.subviews.count == 1)
+        #expect(!owner.tabBar.dragController.isShowingTearOffPreview)
+
+        // 2. Pull vertically downward outside the tab bar -> floating tear-off preview & `↩` placeholder appear.
+        let cell0Screen = window.convertPoint(toScreen: cell0InWindow)
+        let detachedScreen = NSPoint(
+            x: cell0Screen.x,
+            y: cell0Screen.y - owner.tabBar.bounds.height - TabDragController.detachThreshold - 24
+        )
+        owner.tabBar.dragController.handlePointerMoved(to: detachedScreen)
+        let placeholder = try #require(owner.tabBar.placeholderOverlay.subviews.first as? DetachedTabPlaceholderView)
+        #expect(!placeholder.isHidden)
+        #expect(owner.tabBar.dragController.isShowingTearOffPreview)
+
+        // 3. Drag back up into the tab bar over t2 -> preview dismisses, placeholder hides, local reorder resumes.
+        let cell2Screen = window.convertPoint(
+            toScreen: cell2.convert(NSPoint(x: cell2.bounds.midX, y: cell2.bounds.midY), to: nil)
+        )
+        owner.tabBar.dragController.handlePointerMoved(to: cell2Screen)
+        #expect(placeholder.isHidden)
+        #expect(!owner.tabBar.dragController.isShowingTearOffPreview)
+
+        // 4. Release in bar -> animated settle commits reorder to [t1, t2, t0].
+        owner.tabBar.dragController.handlePointerReleased(at: cell2Screen, animated: true)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while owner.tabBar.dragController.isActive, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!owner.tabBar.dragController.isActive)
+        #expect(group.tabs.map(\.id) == [t1.id, t2.id, t0.id])
+
+        // 5. Drag out again and release outside -> tears off into a new window.
+        owner.tabBar.configure(group: group)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let movedCell0 = try #require(owner.tabBar.cells.first { $0.tab === t0 })
+        let movedOrigin = movedCell0.convert(NSPoint(x: movedCell0.bounds.midX, y: movedCell0.bounds.midY), to: nil)
+        let down2 = try mouseEvent(.leftMouseDown, location: movedOrigin, window: window)
+        let drag2 = try mouseEvent(.leftMouseDragged, location: NSPoint(x: movedOrigin.x, y: movedOrigin.y - 6), window: window)
+        owner.tabBar.dragController.begin(tab: t0, cell: movedCell0, downEvent: down2, currentEvent: drag2)
+        owner.tabBar.dragController.handlePointerMoved(to: detachedScreen)
+        #expect(owner.tabBar.dragController.isShowingTearOffPreview)
+        owner.tabBar.dragController.handlePointerReleased(at: detachedScreen, animated: false)
+        #expect(!owner.tabBar.dragController.isActive)
+        #expect(!owner.tabBar.dragController.isShowingTearOffPreview)
+        #expect(manager.windows.count == 2)
+        #expect(group.tabs.map(\.id) == [t1.id, t2.id])
+    }
+
+    @Test func horizontalReorderTranslatesTargetSlotWhenTabsChangeMidDrag() async throws {
+        let a = UUID()
+        let b = UUID()
+        let c = UUID()
+        let d = UUID()
+        // Snapshot [A, B, C, D]: drag D to slot 1 (before B). A exits mid-drag -> live [B, C, D].
+        let insertion = try #require(
+            TabDragController.liveReorderInsertion(
+                draggedID: d,
+                snapshotIDs: [a, b, c, d],
+                targetSlot: 1,
+                liveIDs: [b, c, d]
+            )
+        )
+        #expect(TabStripLayout.reorderIndex(source: 2, insertion: insertion, count: 3) == 0)
+
+        // End-to-end with deferred configure during drag.
+        let suite = "HorizontalMidDragChange-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        SidebarPreferences.setStyle(.above, defaults: defaults)
+
+        let manager = TerminalWindowManager(registry: TerminalSessionRegistry())
+        manager.makeWindow = {
+            TerminalWindowController(group: $0, manager: manager, defaults: defaults)
+        }
+        defer { stop(manager) }
+
+        let tA = live("A")
+        let tB = live("B")
+        let tC = live("C")
+        let tD = live("D")
+        let group = manager.newGroup(tab: tA)
+        manager.addTab(tB, to: group)
+        manager.addTab(tC, to: group)
+        manager.addTab(tD, to: group)
+
+        let owner = try #require(manager.openWindow(group: group) as? TerminalWindowController)
+        let window = try #require(owner.window)
+        window.setFrame(NSRect(x: 200, y: 200, width: 1000, height: 700), display: false)
+        window.contentView?.layoutSubtreeIfNeeded()
+        owner.tabBar.configure(group: group)
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        let cellD = try #require(owner.tabBar.cells.first { $0.tab === tD })
+        let cellB = try #require(owner.tabBar.cells.first { $0.tab === tB })
+        let dInWindow = cellD.convert(NSPoint(x: cellD.bounds.midX, y: cellD.bounds.midY), to: nil)
+        let down = try mouseEvent(.leftMouseDown, location: dInWindow, window: window)
+        let startDrag = try mouseEvent(.leftMouseDragged, location: NSPoint(x: dInWindow.x - 6, y: dInWindow.y), window: window)
+
+        owner.tabBar.dragController.begin(tab: tD, cell: cellD, downEvent: down, currentEvent: startDrag)
+        let bScreen = window.convertPoint(
+            toScreen: cellB.convert(NSPoint(x: cellB.bounds.midX, y: cellB.bounds.midY), to: nil)
+        )
+        owner.tabBar.dragController.handlePointerMoved(to: bScreen)
+
+        // Simulate A's shell exiting mid-drag while configure(group:) is deferred.
+        manager.closeTab(tA, in: group)
+        #expect(owner.tabBar.dragController.isActive)
+
+        owner.tabBar.dragController.handlePointerReleased(at: bScreen, animated: false)
+        #expect(!owner.tabBar.dragController.isActive)
+        #expect(group.tabs.map(\.id) == [tD.id, tB.id, tC.id])
+    }
+
+    @Test func lostMouseUpAndResignKeyRecoverHorizontalDrag() async throws {
+        let suite = "HorizontalLostMouseUp-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        SidebarPreferences.setStyle(.above, defaults: defaults)
+
+        let manager = TerminalWindowManager(registry: TerminalSessionRegistry())
+        manager.makeWindow = {
+            TerminalWindowController(group: $0, manager: manager, defaults: defaults)
+        }
+        defer { stop(manager) }
+
+        let t0 = live("One")
+        let t1 = live("Two")
+        let group = manager.newGroup(tab: t0)
+        manager.addTab(t1, to: group)
+
+        let owner = try #require(manager.openWindow(group: group) as? TerminalWindowController)
+        let window = try #require(owner.window)
+        window.setFrame(NSRect(x: 200, y: 200, width: 900, height: 600), display: false)
+        window.contentView?.layoutSubtreeIfNeeded()
+        owner.tabBar.configure(group: group)
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        var simulatedButtons = 1
+        owner.tabBar.dragController.mouseButtonsProvider = { simulatedButtons }
+
+        let cell0 = try #require(owner.tabBar.cells.first { $0.tab === t0 })
+        let pt = cell0.convert(NSPoint(x: cell0.bounds.midX, y: cell0.bounds.midY), to: nil)
+        let down = try mouseEvent(.leftMouseDown, location: pt, window: window)
+        let drag = try mouseEvent(.leftMouseDragged, location: NSPoint(x: pt.x + 6, y: pt.y), window: window)
+        owner.tabBar.dragController.begin(tab: t0, cell: cell0, downEvent: down, currentEvent: drag)
+        #expect(owner.tabBar.dragController.isActive)
+
+        // Release hardware button without delivering a .leftMouseUp event -> autoscroll tick recovers.
+        simulatedButtons = 0
+        let deadline = ContinuousClock.now + .seconds(1)
+        while owner.tabBar.dragController.isActive, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!owner.tabBar.dragController.isActive)
+
+        // Start another drag and post NSWindow.didResignKeyNotification -> cancels immediately.
+        simulatedButtons = 1
+        owner.tabBar.dragController.begin(tab: t0, cell: cell0, downEvent: down, currentEvent: drag)
+        #expect(owner.tabBar.dragController.isActive)
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        #expect(!owner.tabBar.dragController.isActive)
+    }
+
+    @Test func sourceWindowOcclusionPreventsReattachThroughOverlappingWindow() {
+        let pt = NSPoint(x: 350, y: 550)
+        let frame = NSRect(x: 200, y: 200, width: 600, height: 500)
+        let utilityPanel = SidebarTabDragCoordinator.WindowHitCandidate(
+            isSourceWindow: false,
+            isFloatingPanel: true,
+            isVisible: true,
+            isMiniaturized: false,
+            isOnActiveSpace: true,
+            isTecolotWindow: false,
+            frame: frame
+        )
+        let otherFront = SidebarTabDragCoordinator.WindowHitCandidate(
+            isSourceWindow: false,
+            isFloatingPanel: false,
+            isVisible: true,
+            isMiniaturized: false,
+            isOnActiveSpace: true,
+            isTecolotWindow: true,
+            frame: frame
+        )
+        let settingsFront = SidebarTabDragCoordinator.WindowHitCandidate(
+            isSourceWindow: false,
+            isFloatingPanel: false,
+            isVisible: true,
+            isMiniaturized: false,
+            isOnActiveSpace: true,
+            isTecolotWindow: false,
+            frame: frame
+        )
+        let source = SidebarTabDragCoordinator.WindowHitCandidate(
+            isSourceWindow: true,
+            isFloatingPanel: false,
+            isVisible: true,
+            isMiniaturized: false,
+            isOnActiveSpace: true,
+            isTecolotWindow: true,
+            frame: frame
+        )
+        let otherSpace = SidebarTabDragCoordinator.WindowHitCandidate(
+            isSourceWindow: false,
+            isFloatingPanel: false,
+            isVisible: true,
+            isMiniaturized: false,
+            isOnActiveSpace: false,
+            isTecolotWindow: true,
+            frame: frame
+        )
+
+        #expect(SidebarTabDragCoordinator.isSourceWindowOccluded(at: pt, candidates: [utilityPanel, otherFront, source]))
+        #expect(SidebarTabDragCoordinator.isSourceWindowOccluded(at: pt, candidates: [utilityPanel, settingsFront, source]))
+        #expect(!SidebarTabDragCoordinator.isSourceWindowOccluded(at: pt, candidates: [utilityPanel, otherSpace, source, otherFront]))
+
+        // A Tecolot terminal window pinned above .normal level (e.g. .floating) must NOT be skipped
+        // as a utility panel: it still receives drops and occludes lower bars.
+        let sourceWin = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        let floatingTerminalWin = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        floatingTerminalWin.level = .floating
+        let panelWin = NSPanel(contentRect: frame, styleMask: [.nonactivatingPanel], backing: .buffered, defer: false)
+        panelWin.level = .floating
+        let built = SidebarTabDragCoordinator.makeHitCandidates(
+            orderedWindows: [panelWin, floatingTerminalWin, sourceWin],
+            sourceWindow: sourceWin,
+            tecolotWindowIDs: [ObjectIdentifier(floatingTerminalWin), ObjectIdentifier(sourceWin)]
+        )
+        #expect(built[0].isFloatingPanel)
+        #expect(!built[1].isFloatingPanel)
+        #expect(built[1].isTecolotWindow)
+        #expect(!built[2].isFloatingPanel)
+    }
+
+    @Test func escapeCancelTearOffAllowsImmediateRedragFallbackDropAndSingleTabGuard() throws {
+        let suite = "HorizontalEdgeCases-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        SidebarPreferences.setStyle(.above, defaults: defaults)
+
+        let manager = TerminalWindowManager(registry: TerminalSessionRegistry())
+        manager.makeWindow = {
+            TerminalWindowController(group: $0, manager: manager, defaults: defaults)
+        }
+        defer { stop(manager) }
+
+        let t0 = live("Alpha")
+        let t1 = live("Beta")
+        let g1 = manager.newGroup(tab: t0)
+        manager.addTab(t1, to: g1)
+
+        let s0 = live("Sole")
+        let g2 = manager.newGroup(tab: s0)
+
+        let w1 = try #require(manager.openWindow(group: g1) as? TerminalWindowController)
+        let w2 = try #require(manager.openWindow(group: g2) as? TerminalWindowController)
+        let win1 = try #require(w1.window)
+        let win2 = try #require(w2.window)
+        win1.setFrame(NSRect(x: 100, y: 200, width: 900, height: 600), display: false)
+        win2.setFrame(NSRect(x: 1050, y: 200, width: 900, height: 600), display: false)
+        win1.contentView?.layoutSubtreeIfNeeded()
+        win2.contentView?.layoutSubtreeIfNeeded()
+        w1.tabBar.configure(group: g1)
+        w2.tabBar.configure(group: g2)
+        win1.contentView?.layoutSubtreeIfNeeded()
+        win2.contentView?.layoutSubtreeIfNeeded()
+
+        // 1. Escape-cancelled detached tear-off can be immediately followed by a new drag without waiting.
+        let c0 = try #require(w1.tabBar.cells.first { $0.tab === t0 })
+        let pt1 = c0.convert(NSPoint(x: c0.bounds.midX, y: c0.bounds.midY), to: nil)
+        let down1 = try mouseEvent(.leftMouseDown, location: pt1, window: win1)
+        let drag1 = try mouseEvent(.leftMouseDragged, location: NSPoint(x: pt1.x, y: pt1.y - 6), window: win1)
+        w1.tabBar.dragController.begin(tab: t0, cell: c0, downEvent: down1, currentEvent: drag1)
+        let detachPt1 = NSPoint(
+            x: win1.convertPoint(toScreen: pt1).x,
+            y: win1.convertPoint(toScreen: pt1).y - w1.tabBar.bounds.height - TabDragController.detachThreshold - 24
+        )
+        w1.tabBar.dragController.handlePointerMoved(to: detachPt1)
+        #expect(w1.tabBar.dragController.isShowingTearOffPreview)
+        w1.tabBar.dragController.cancel(animated: true)
+
+        // Immediately start a new drag while the 0.16s dismiss animation would otherwise be settling.
+        w1.tabBar.dragController.begin(tab: t0, cell: c0, downEvent: down1, currentEvent: drag1)
+        #expect(w1.tabBar.dragController.isActive)
+        #expect(w1.tabBar.dragController.draggedTabID == t0.id)
+        w1.tabBar.dragController.cancel(animated: false)
+
+        // 2. Single-tab window pulled into empty space shows a compact floating tab chip
+        // (so something still tracks the pointer) without showing a full new-window preview card.
+        win1.orderBack(nil)
+        defer { win1.orderOut(nil) }
+        let cs0 = try #require(w2.tabBar.cells.first { $0.tab === s0 })
+        let pt2 = cs0.convert(NSPoint(x: cs0.bounds.midX, y: cs0.bounds.midY), to: nil)
+        let down2 = try mouseEvent(.leftMouseDown, location: pt2, window: win2)
+        let drag2 = try mouseEvent(.leftMouseDragged, location: NSPoint(x: pt2.x, y: pt2.y - 6), window: win2)
+        w2.tabBar.dragController.begin(tab: s0, cell: cs0, downEvent: down2, currentEvent: drag2)
+        let detachPt2 = NSPoint(
+            x: win2.convertPoint(toScreen: pt2).x,
+            y: win2.convertPoint(toScreen: pt2).y - w2.tabBar.bounds.height - TabDragController.detachThreshold - 24
+        )
+        w2.tabBar.dragController.handlePointerMoved(to: detachPt2)
+        #expect(w2.tabBar.dragController.isShowingTearOffPreview)
+        #expect(!w2.tabBar.dragController.isShowingWindowTearOffPreview)
+        w2.tabBar.dragController.cancel(animated: false)
+
+        // 3. Cross-window horizontal commitFallbackDrop moves the tab even if external preview was cleared.
+        let targetPt = win2.convertPoint(toScreen: w2.tabBar.convert(NSPoint(x: 10, y: 16), to: nil))
+        #expect(!w2.tabBar.dragController.endExternalPreview(commit: true))
+        w2.tabBar.dragController.commitFallbackDrop(tab: t0, from: g1, at: targetPt)
+        #expect(g2.tabs.contains { $0 === t0 })
+        #expect(!g1.tabs.contains { $0 === t0 })
     }
 }

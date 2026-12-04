@@ -56,13 +56,16 @@ final class SidebarTabDragCoordinator {
     private var activeGroup: ActiveGroupDrag?
     private var external: ExternalDrag?
     private var eventMonitor: Any?
-    private var resignObserver: NSObjectProtocol?
+    private var notificationObservers: [NSObjectProtocol] = []
     private var autoscrollTimer: Timer?
     private var lastScreenPoint: NSPoint = .zero
     private let tearOffPreview = TabTearOffPreviewController()
     private var sessionGeneration = 0
     private var highlightedCollapsedGroupID: UUID?
     private var pendingSettleCompletion: (() -> Void)?
+    private var sawPressedMouseButton = false
+    /// Overridable in tests to simulate lost mouse-up recovery.
+    var mouseButtonsProvider: () -> Int = { NSEvent.pressedMouseButtons }
 
     init(sidebar: SidebarTabBarView) {
         self.sidebar = sidebar
@@ -72,8 +75,8 @@ final class SidebarTabDragCoordinator {
         if let eventMonitor {
             NSEvent.removeMonitor(eventMonitor)
         }
-        if let resignObserver {
-            NotificationCenter.default.removeObserver(resignObserver)
+        for observer in notificationObservers {
+            NotificationCenter.default.removeObserver(observer)
         }
     }
 
@@ -215,9 +218,10 @@ final class SidebarTabDragCoordinator {
             placeholderView: placeholder
         )
         mode = .local
+        sawPressedMouseButton = (mouseButtonsProvider() & 1) != 0
         lastScreenPoint = window.convertPoint(toScreen: currentEvent.locationInWindow)
 
-        installMonitors()
+        installMonitors(for: window)
         startAutoscrollTimer()
         handlePointerMoved(to: lastScreenPoint)
     }
@@ -298,16 +302,17 @@ final class SidebarTabDragCoordinator {
             liftView: liftView
         )
         mode = .localGroup
+        sawPressedMouseButton = (mouseButtonsProvider() & 1) != 0
         lastScreenPoint = window.convertPoint(toScreen: currentEvent.locationInWindow)
 
-        installMonitors()
+        installMonitors(for: window)
         startAutoscrollTimer()
         handlePointerMoved(to: lastScreenPoint)
     }
 
     // MARK: - Event Monitors
 
-    private func installMonitors() {
+    private func installMonitors(for window: NSWindow) {
         removeMonitors()
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .keyDown]) { [weak self] event in
             guard let self, self.active != nil || self.activeGroup != nil else {
@@ -315,6 +320,9 @@ final class SidebarTabDragCoordinator {
             }
             switch event.type {
             case .leftMouseDragged:
+                if (self.mouseButtonsProvider() & 1) != 0 {
+                    self.sawPressedMouseButton = true
+                }
                 self.handlePointerMoved(to: NSEvent.mouseLocation)
                 return nil
             case .leftMouseUp:
@@ -330,7 +338,7 @@ final class SidebarTabDragCoordinator {
                 return event
             }
         }
-        resignObserver = NotificationCenter.default.addObserver(
+        let appResign = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification,
             object: nil,
             queue: .main
@@ -339,6 +347,25 @@ final class SidebarTabDragCoordinator {
                 self?.cancel(animated: false)
             }
         }
+        let windowResignKey = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.cancel(animated: false)
+            }
+        }
+        let windowClose = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.cancel(animated: false)
+            }
+        }
+        notificationObservers = [appResign, windowResignKey, windowClose]
     }
 
     private func removeMonitors() {
@@ -346,10 +373,10 @@ final class SidebarTabDragCoordinator {
             NSEvent.removeMonitor(eventMonitor)
             self.eventMonitor = nil
         }
-        if let resignObserver {
-            NotificationCenter.default.removeObserver(resignObserver)
-            self.resignObserver = nil
+        for observer in notificationObservers {
+            NotificationCenter.default.removeObserver(observer)
         }
+        notificationObservers.removeAll()
     }
 
     private func startAutoscrollTimer() {
@@ -410,7 +437,12 @@ final class SidebarTabDragCoordinator {
             let windowBounds = window.contentView?.bounds ?? NSRect(origin: .zero, size: window.frame.size)
             let insideWindowY = pointInWindow.y >= windowBounds.minY - Self.reattachInset
                 && pointInWindow.y <= windowBounds.maxY + Self.reattachInset
-            if !window.isMiniaturized && !sidebar.isHidden && reattachBounds.contains(localInSidebar) && insideWindowY {
+            let canReattach = !window.isMiniaturized
+                && !sidebar.isHidden
+                && reattachBounds.contains(localInSidebar)
+                && insideWindowY
+                && !isSourceWindowOccluded(at: screenPoint, sourceWindow: window)
+            if canReattach {
                 transitionToLocal(screenPoint: screenPoint)
             } else {
                 updateDetachedOrCrossWindow(screenPoint: screenPoint)
@@ -498,8 +530,11 @@ final class SidebarTabDragCoordinator {
         mode = .detached
 
         // If already directly over another Tecolot window's sidebar or horizontal tab bar,
-        // route there immediately; otherwise show the floating tear-off preview panel.
+        // route there immediately; otherwise show the floating tear-off preview (or compact tab chip for a sole tab).
         if !routeToCrossWindowTarget(screenPoint: screenPoint, showTearOffIfNone: false) {
+            let previewStyle: TabTearOffPreviewController.Style = drag.sourceGroup.tabs.count > 1
+                ? .windowPreview
+                : .tabChip
             tearOffPreview.show(
                 tab: drag.tab,
                 chrome: sidebar.currentChrome(),
@@ -511,7 +546,8 @@ final class SidebarTabDragCoordinator {
                 pointerScreenPoint: screenPoint,
                 grabFractionX: drag.grabFractionX,
                 scale: window.backingScaleFactor,
-                animated: true
+                animated: true,
+                style: previewStyle
             )
         }
     }
@@ -590,9 +626,12 @@ final class SidebarTabDragCoordinator {
                 }
                 tearOffPreview.dismiss(animated: false)
                 mode = .crossWindowHorizontal(targetBar)
-                targetBar.autoscrollDrop(screenPoint: screenPoint)
-                let insertion = targetBar.dropIndex(screenPoint: screenPoint)
-                targetBar.showDrop(at: insertion, tabID: drag.tab.id)
+                targetBar.dragController.updateExternalPreview(
+                    tab: drag.tab,
+                    sourceGroup: drag.sourceGroup,
+                    screenPoint: screenPoint,
+                    showsLiftedTab: true
+                )
                 return true
             }
         }
@@ -605,7 +644,10 @@ final class SidebarTabDragCoordinator {
         }
         mode = .detached
         if showTearOffIfNone {
-            if tearOffPreview.isVisible {
+            let previewStyle: TabTearOffPreviewController.Style = drag.sourceGroup.tabs.count > 1
+                ? .windowPreview
+                : .tabChip
+            if tearOffPreview.isVisible && tearOffPreview.currentStyle == previewStyle {
                 tearOffPreview.update(pointerScreenPoint: screenPoint)
             } else {
                 tearOffPreview.show(
@@ -619,7 +661,8 @@ final class SidebarTabDragCoordinator {
                     pointerScreenPoint: screenPoint,
                     grabFractionX: drag.grabFractionX,
                     scale: sourceWindow.backingScaleFactor,
-                    animated: true
+                    animated: true,
+                    style: previewStyle
                 )
             }
         }
@@ -631,7 +674,7 @@ final class SidebarTabDragCoordinator {
         case .crossWindowSidebar(let targetSidebar):
             targetSidebar.dragCoordinator.endExternalPreview(commit: commit)
         case .crossWindowHorizontal(let targetBar):
-            targetBar.showDrop(at: nil)
+            targetBar.dragController.endExternalPreview(commit: commit)
         case .idle, .local, .localGroup, .detached, .settling:
             break
         }
@@ -657,21 +700,17 @@ final class SidebarTabDragCoordinator {
             settleAndFinishLocal(drag: drag, commit: true, animated: animated)
 
         case .crossWindowSidebar(let targetSidebar):
-            _ = targetSidebar.dragCoordinator.endExternalPreview(commit: true)
+            if !targetSidebar.dragCoordinator.endExternalPreview(commit: true) {
+                targetSidebar.dragCoordinator.commitFallbackDrop(tab: drag.tab, from: drag.sourceGroup, at: screenPoint)
+            }
             tearOffPreview.tearDown()
             finishCleanup()
 
         case .crossWindowHorizontal(let targetBar):
-            let insertion = targetBar.dropIndex(screenPoint: screenPoint)
-            targetBar.showDrop(at: nil)
-            tearOffPreview.tearDown()
-            if let targetGroup = targetBar.controller?.group, let manager = sidebar.controller?.manager {
-                if drag.sourceGroup === targetGroup {
-                    manager.reorder(drag.tab, in: drag.sourceGroup, insertion: insertion)
-                } else {
-                    manager.move(drag.tab, from: drag.sourceGroup, to: targetGroup, insertion: insertion)
-                }
+            if !targetBar.dragController.endExternalPreview(commit: true) {
+                targetBar.dragController.commitFallbackDrop(tab: drag.tab, from: drag.sourceGroup, at: screenPoint)
             }
+            tearOffPreview.tearDown()
             finishCleanup()
 
         case .detached:
@@ -755,11 +794,16 @@ final class SidebarTabDragCoordinator {
             }
             mode = .settling
             let expected = sessionGeneration
-            tearOffPreview.dismiss(toScreenFrame: returnScreenRect, animated: animated) { [weak self] in
+            let finishDismiss: () -> Void = { [weak self] in
                 guard let self, self.sessionGeneration == expected else {
                     return
                 }
+                self.pendingSettleCompletion = nil
                 self.finishCleanup()
+            }
+            pendingSettleCompletion = finishDismiss
+            tearOffPreview.dismiss(toScreenFrame: returnScreenRect, animated: animated) {
+                finishDismiss()
             }
             return
         }
@@ -954,6 +998,7 @@ final class SidebarTabDragCoordinator {
         active = nil
         activeGroup = nil
         mode = .idle
+        sawPressedMouseButton = false
 
         guard let sidebar else {
             return
@@ -1066,6 +1111,14 @@ final class SidebarTabDragCoordinator {
         sidebar.setHoverSuppressed(false)
         sidebar.finishDragLifecycle()
         return committed
+    }
+
+    func commitFallbackDrop(tab: TerminalTab, from sourceGroup: TerminalTabGroup, at screenPoint: NSPoint) {
+        guard sourceGroup.tabs.contains(where: { $0 === tab }) else {
+            return
+        }
+        updateExternalPreview(tab: tab, sourceGroup: sourceGroup, screenPoint: screenPoint, showsLiftedRow: false)
+        _ = endExternalPreview(commit: true)
     }
 
     private func clearExternalViews() {
@@ -1237,6 +1290,16 @@ final class SidebarTabDragCoordinator {
     }
 
     private func autoscrollTick() {
+        if (active != nil || activeGroup != nil) && !isSettling {
+            let pressed = (mouseButtonsProvider() & 1) != 0
+            if pressed {
+                sawPressedMouseButton = true
+            } else if sawPressedMouseButton {
+                // System UI (e.g. Mission Control or an alert) swallowed the mouse-up; recover cleanly.
+                cancel(animated: false)
+                return
+            }
+        }
         guard let sidebar, let window = sidebar.window else {
             return
         }
@@ -1324,7 +1387,9 @@ final class SidebarTabDragCoordinator {
 
     nonisolated struct WindowHitCandidate: Equatable, Sendable {
         let isSourceWindow: Bool
-        let isTearOffPanel: Bool
+        /// Floating/transient panels (tear-off preview, ActivityPanel, GroupSwitcherPanel, popovers, etc.)
+        /// that should not occlude normal windows beneath them during drag hit-testing.
+        let isFloatingPanel: Bool
         let isVisible: Bool
         let isMiniaturized: Bool
         let isOnActiveSpace: Bool
@@ -1333,14 +1398,14 @@ final class SidebarTabDragCoordinator {
     }
 
     /// Resolves the frontmost non-occluded Tecolot window index at `screenPoint`.
-    /// Source windows and non-Tecolot windows occlude windows beneath them; inactive Spaces and
-    /// floating tear-off panels are ignored.
+    /// Source windows and standard non-Tecolot windows occlude windows beneath them;
+    /// inactive Spaces and floating/utility panels are ignored.
     nonisolated static func frontmostCandidateIndex(
         at screenPoint: NSPoint,
         candidates: [WindowHitCandidate]
     ) -> Int? {
         for (index, candidate) in candidates.enumerated() {
-            if candidate.isTearOffPanel {
+            if candidate.isFloatingPanel {
                 continue
             }
             guard candidate.isVisible,
@@ -1356,6 +1421,66 @@ final class SidebarTabDragCoordinator {
             return index
         }
         return nil
+    }
+
+    /// Returns `true` when another visible standard window on the active Space sits in front of
+    /// `sourceWindow` at `screenPoint`, preventing reattachment into an occluded bar or sidebar.
+    /// Small transient utility panels (`NSPanel` / non-normal level) do not block reattachment.
+    nonisolated static func isSourceWindowOccluded(
+        at screenPoint: NSPoint,
+        candidates: [WindowHitCandidate]
+    ) -> Bool {
+        for candidate in candidates {
+            if candidate.isFloatingPanel {
+                continue
+            }
+            guard candidate.isVisible,
+                  !candidate.isMiniaturized,
+                  candidate.isOnActiveSpace,
+                  candidate.frame.contains(screenPoint)
+            else {
+                continue
+            }
+            return !candidate.isSourceWindow
+        }
+        return false
+    }
+
+    /// Builds hit-test candidates for `orderedWindows`. Terminal windows (even if pinned/floating
+    /// above `.normal` level) are never marked as `isFloatingPanel` so they remain valid drop
+    /// targets and occluders; only non-terminal utility panels / non-normal windows are skipped.
+    static func makeHitCandidates(
+        orderedWindows: [NSWindow],
+        sourceWindow: NSWindow,
+        tecolotWindowIDs: Set<ObjectIdentifier>
+    ) -> [WindowHitCandidate] {
+        orderedWindows.map { window in
+            let isTecolot = tecolotWindowIDs.contains(ObjectIdentifier(window))
+            return WindowHitCandidate(
+                isSourceWindow: window === sourceWindow,
+                isFloatingPanel: !isTecolot && (window is NSPanel || window.level != .normal),
+                isVisible: window.isVisible,
+                isMiniaturized: window.isMiniaturized,
+                isOnActiveSpace: window.isOnActiveSpace,
+                isTecolotWindow: isTecolot,
+                frame: window.frame
+            )
+        }
+    }
+
+    private func isSourceWindowOccluded(at screenPoint: NSPoint, sourceWindow: NSWindow) -> Bool {
+        guard let manager = sidebar?.controller?.manager else {
+            return false
+        }
+        let tecolotWindowIDs = Set(
+            manager.windows.compactMap { ($0 as? TerminalWindowController)?.window.map(ObjectIdentifier.init) }
+        )
+        let candidates = Self.makeHitCandidates(
+            orderedWindows: NSApp.orderedWindows,
+            sourceWindow: sourceWindow,
+            tecolotWindowIDs: tecolotWindowIDs
+        )
+        return Self.isSourceWindowOccluded(at: screenPoint, candidates: candidates)
     }
 
     private enum CrossWindowTarget {
@@ -1395,17 +1520,11 @@ final class SidebarTabDragCoordinator {
         )
 
         let ordered = NSApp.orderedWindows
-        let candidates = ordered.map { window in
-            WindowHitCandidate(
-                isSourceWindow: window === sourceWindow,
-                isTearOffPanel: window is TabTearOffPanel,
-                isVisible: window.isVisible,
-                isMiniaturized: window.isMiniaturized,
-                isOnActiveSpace: window.isOnActiveSpace,
-                isTecolotWindow: controllersByWindow[ObjectIdentifier(window)] != nil,
-                frame: window.frame
-            )
-        }
+        let candidates = Self.makeHitCandidates(
+            orderedWindows: ordered,
+            sourceWindow: sourceWindow,
+            tecolotWindowIDs: Set(controllersByWindow.keys)
+        )
         guard let hitIndex = Self.frontmostCandidateIndex(at: screenPoint, candidates: candidates) else {
             return nil
         }
