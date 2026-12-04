@@ -24,6 +24,9 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
     private(set) var chromeColor = NSColor.windowBackgroundColor
     private var backdropUsesCards = false
     private let resizeHandle = SidebarResizeHandle()
+    /// Topmost non-hit-testing window overlay so lifted sidebar group cards can tilt and cast
+    /// shadows across the sidebar/terminal divider without clipping.
+    let groupDragOverlay = SidebarDragOverlayView(clipsToBounds: false)
     private let defaults: UserDefaults
     private(set) var sidebarPreferences: SidebarPreferences
     private(set) var sidebarTemporarilyRevealed = false
@@ -123,6 +126,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
         content.addSubview(cardOutlines)
         content.addSubview(paneHeaderControls)
         content.addSubview(resizeHandle)
+        content.addSubview(groupDragOverlay)
         tabBar.usesSharedBackdrop = true
         sidebar.usesSharedBackdrop = true
         paneHeaderControls.controller = self
@@ -592,6 +596,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
         }
         chromeBackdrop.frame = content.bounds
         cardOutlines.frame = content.bounds
+        groupDragOverlay.frame = content.bounds
         tabBar.frame = NSRect(x: 0, y: 0, width: content.bounds.width, height: 46)
         let style = sidebarPreferences.style
         let sideWidth = sidebar.isHidden ? 0 : sidebarPreferences.width

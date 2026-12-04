@@ -13,6 +13,7 @@ final class TabDragController: NSObject {
     static let detachThreshold: CGFloat = 28
     static let reattachInset: CGFloat = 8
     static let autoscrollMargin: CGFloat = 28
+    static let lostMouseUpGracePeriod: Double = 0.20
     nonisolated static let slotBoundaryHysteresis: CGFloat = 4
 
     private enum Mode {
@@ -40,6 +41,7 @@ final class TabDragController: NSObject {
     private struct ExternalDrag {
         let tab: TerminalTab
         let sourceGroup: TerminalTabGroup
+        let snapshotTabIDs: [UUID]
         let alreadyInBar: Bool
         var targetInsertion: Int
         let liftedTab: TabItemView?
@@ -58,8 +60,13 @@ final class TabDragController: NSObject {
     private var sessionGeneration = 0
     private var pendingSettleCompletion: (() -> Void)?
     private var sawPressedMouseButton = false
+    private var mouseButtonReleasedTimestamp: Double?
     /// Overridable in tests to simulate lost mouse-up recovery.
     var mouseButtonsProvider: () -> Int = { NSEvent.pressedMouseButtons }
+    /// Overridable in tests to drive deterministic lost-mouse-up grace period timing.
+    var nowProvider: () -> Double = { CACurrentMediaTime() }
+    /// Overridable in tests to isolate reattachment from live host window stacking.
+    var sourceWindowOccludedProvider: ((NSPoint, NSWindow) -> Bool)?
 
     init(bar: HorizontalTabBarView) {
         self.bar = bar
@@ -169,6 +176,38 @@ final class TabDragController: NSObject {
         return reorderInsertion(sourceIndex: liveSource, targetSlot: liveTargetSlot)
     }
 
+    /// Translates an external preview's `targetInsertion` (computed against `snapshotIDs` while
+    /// `HorizontalTabBarView.configure` was deferred) into a live insertion index in `liveIDs`.
+    nonisolated static func liveExternalInsertion(
+        draggedID: UUID,
+        snapshotIDs: [UUID],
+        targetInsertion: Int,
+        liveIDs: [UUID],
+        isSameGroup: Bool
+    ) -> Int? {
+        if isSameGroup {
+            guard let snapshotSource = snapshotIDs.firstIndex(of: draggedID) else {
+                return nil
+            }
+            let targetSlot = TabStripLayout.reorderIndex(
+                source: snapshotSource,
+                insertion: targetInsertion,
+                count: snapshotIDs.count
+            )
+            return liveReorderInsertion(
+                draggedID: draggedID,
+                snapshotIDs: snapshotIDs,
+                targetSlot: targetSlot,
+                liveIDs: liveIDs
+            )
+        }
+        let clamped = max(0, min(snapshotIDs.count, targetInsertion))
+        if let anchorIndex = snapshotIDs[clamped...].lazy.compactMap({ liveIDs.firstIndex(of: $0) }).first {
+            return anchorIndex
+        }
+        return liveIDs.count
+    }
+
     // MARK: - Starting an Interactive Drag
 
     func begin(tab: TerminalTab, cell: TabItemView, event: NSEvent) {
@@ -246,6 +285,7 @@ final class TabDragController: NSObject {
         )
         mode = .local
         sawPressedMouseButton = (mouseButtonsProvider() & 1) != 0
+        mouseButtonReleasedTimestamp = nil
         lastScreenPoint = window.convertPoint(toScreen: currentEvent.locationInWindow)
 
         installMonitors(for: window)
@@ -265,6 +305,7 @@ final class TabDragController: NSObject {
             case .leftMouseDragged:
                 if (self.mouseButtonsProvider() & 1) != 0 {
                     self.sawPressedMouseButton = true
+                    self.mouseButtonReleasedTimestamp = nil
                 }
                 self.handlePointerMoved(to: NSEvent.mouseLocation)
                 return nil
@@ -768,6 +809,7 @@ final class TabDragController: NSObject {
         active = nil
         mode = .idle
         sawPressedMouseButton = false
+        mouseButtonReleasedTimestamp = nil
 
         guard let bar else {
             return
@@ -819,6 +861,7 @@ final class TabDragController: NSObject {
             external = ExternalDrag(
                 tab: tab,
                 sourceGroup: sourceGroup,
+                snapshotTabIDs: bar.cells.map(\.tab.id),
                 alreadyInBar: alreadyInBar,
                 targetInsertion: bar.cells.count,
                 liftedTab: lifted,
@@ -862,10 +905,20 @@ final class TabDragController: NSObject {
         }
         let committed: Bool
         if commit, let owner = bar.controller {
-            if ext.sourceGroup === owner.group {
-                owner.manager.reorder(ext.tab, in: ext.sourceGroup, insertion: ext.targetInsertion)
-            } else {
-                owner.manager.move(ext.tab, from: ext.sourceGroup, to: owner.group, insertion: ext.targetInsertion)
+            let liveIDs = owner.group.tabs.map(\.id)
+            let isSameGroup = ext.sourceGroup === owner.group
+            if let insertion = Self.liveExternalInsertion(
+                draggedID: ext.tab.id,
+                snapshotIDs: ext.snapshotTabIDs,
+                targetInsertion: ext.targetInsertion,
+                liveIDs: liveIDs,
+                isSameGroup: isSameGroup
+            ) {
+                if isSameGroup {
+                    owner.manager.reorder(ext.tab, in: ext.sourceGroup, insertion: insertion)
+                } else {
+                    owner.manager.move(ext.tab, from: ext.sourceGroup, to: owner.group, insertion: insertion)
+                }
             }
             committed = true
         } else {
@@ -928,10 +981,30 @@ final class TabDragController: NSObject {
             let pressed = (mouseButtonsProvider() & 1) != 0
             if pressed {
                 sawPressedMouseButton = true
+                mouseButtonReleasedTimestamp = nil
             } else if sawPressedMouseButton {
-                // System UI (e.g. Mission Control or an alert) swallowed the mouse-up; recover cleanly.
-                cancel(animated: false)
-                return
+                // NSEvent.pressedMouseButtons polls HID state ahead of the AppKit event queue.
+                // Skip if a .leftMouseUp is already queued, and otherwise wait through a brief
+                // grace period so a normal drop during a main-thread hitch is never cancelled.
+                let hasQueuedMouseUp = NSApp.nextEvent(
+                    matching: .leftMouseUp,
+                    until: .distantPast,
+                    inMode: .default,
+                    dequeue: false
+                ) != nil
+                if hasQueuedMouseUp {
+                    mouseButtonReleasedTimestamp = nil
+                } else {
+                    let now = nowProvider()
+                    if let releasedAt = mouseButtonReleasedTimestamp {
+                        if now - releasedAt >= Self.lostMouseUpGracePeriod {
+                            cancel(animated: false)
+                            return
+                        }
+                    } else {
+                        mouseButtonReleasedTimestamp = now
+                    }
+                }
             }
         }
         guard let bar, let window = bar.window else {
@@ -998,6 +1071,9 @@ final class TabDragController: NSObject {
     }
 
     private func isSourceWindowOccluded(at screenPoint: NSPoint, sourceWindow: NSWindow) -> Bool {
+        if let provider = sourceWindowOccludedProvider {
+            return provider(screenPoint, sourceWindow)
+        }
         guard let manager = bar?.controller?.manager else {
             return false
         }

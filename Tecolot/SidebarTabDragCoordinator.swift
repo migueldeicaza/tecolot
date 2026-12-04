@@ -12,6 +12,7 @@ final class SidebarTabDragCoordinator {
     static let detachThreshold: CGFloat = 28
     static let reattachInset: CGFloat = 8
     static let autoscrollMargin: CGFloat = 28
+    static let lostMouseUpGracePeriod: Double = 0.20
 
     private enum Mode {
         case idle
@@ -37,9 +38,14 @@ final class SidebarTabDragCoordinator {
     private struct ActiveGroupDrag {
         let group: TerminalTabGroup
         var model: SidebarGroupDragModel
+        let overlay: NSView
+        let startOriginXInOverlay: CGFloat
         let startPointerYInOverlay: CGFloat
         let startOriginYInOverlay: CGFloat
         let liftView: SidebarGroupLiftView
+        var physics: SidebarGroupDragPhysics
+        var lastPhysicsTimestamp: Double
+        var isSettlingPhysics: Bool
     }
 
     private struct ExternalDrag {
@@ -50,6 +56,19 @@ final class SidebarTabDragCoordinator {
         let grabOffsetY: CGFloat
     }
 
+    @MainActor
+    private final class DisplayLinkProxy: NSObject {
+        weak var coordinator: SidebarTabDragCoordinator?
+
+        init(coordinator: SidebarTabDragCoordinator) {
+            self.coordinator = coordinator
+        }
+
+        @objc func step(_ link: CADisplayLink) {
+            coordinator?.stepGroupPhysics()
+        }
+    }
+
     private weak var sidebar: SidebarTabBarView?
     private var mode: Mode = .idle
     private var active: ActiveDrag?
@@ -58,14 +77,22 @@ final class SidebarTabDragCoordinator {
     private var eventMonitor: Any?
     private var notificationObservers: [NSObjectProtocol] = []
     private var autoscrollTimer: Timer?
+    private var groupDisplayLink: CADisplayLink?
     private var lastScreenPoint: NSPoint = .zero
     private let tearOffPreview = TabTearOffPreviewController()
     private var sessionGeneration = 0
     private var highlightedCollapsedGroupID: UUID?
     private var pendingSettleCompletion: (() -> Void)?
     private var sawPressedMouseButton = false
+    private var mouseButtonReleasedTimestamp: Double?
     /// Overridable in tests to simulate lost mouse-up recovery.
     var mouseButtonsProvider: () -> Int = { NSEvent.pressedMouseButtons }
+    /// Overridable in tests to drive deterministic physics and grace-period timestamps.
+    var nowProvider: () -> Double = { CACurrentMediaTime() }
+    /// Overridable in tests to simulate Reduce Motion without mutating system accessibility settings.
+    var reduceMotionProvider: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// Overridable in tests to isolate reattachment from live host window stacking.
+    var sourceWindowOccludedProvider: ((NSPoint, NSWindow) -> Bool)?
 
     init(sidebar: SidebarTabBarView) {
         self.sidebar = sidebar
@@ -78,6 +105,7 @@ final class SidebarTabDragCoordinator {
         for observer in notificationObservers {
             NotificationCenter.default.removeObserver(observer)
         }
+        groupDisplayLink?.invalidate()
     }
 
     /// True while this sidebar owns an active drag, settle animation, or incoming external preview.
@@ -98,6 +126,18 @@ final class SidebarTabDragCoordinator {
 
     var draggedGroupID: UUID? {
         activeGroup?.group.id
+    }
+
+    var currentGroupTiltDegrees: CGFloat {
+        activeGroup?.physics.angleDegrees ?? 0
+    }
+
+    var currentGroupLiftFrame: NSRect? {
+        activeGroup?.liftView.frame
+    }
+
+    var currentGroupLiftSuperview: NSView? {
+        activeGroup?.liftView.superview
     }
 
     /// Checks whether the dragged tab or group still exists (e.g. wasn't closed mid-drag).
@@ -219,6 +259,7 @@ final class SidebarTabDragCoordinator {
         )
         mode = .local
         sawPressedMouseButton = (mouseButtonsProvider() & 1) != 0
+        mouseButtonReleasedTimestamp = nil
         lastScreenPoint = window.convertPoint(toScreen: currentEvent.locationInWindow)
 
         installMonitors(for: window)
@@ -258,6 +299,7 @@ final class SidebarTabDragCoordinator {
         let preferences = TabStripPreferences()
         let width = sidebar.outline.bounds.width
         let sectionHeight = groupModel.draggedHeight
+        let overlay = groupOverlayView(for: sidebar)
 
         let sectionRectInOutline = NSRect(
             x: 0,
@@ -265,8 +307,32 @@ final class SidebarTabDragCoordinator {
             width: width,
             height: sectionHeight
         )
-        let startRectInOverlay = sidebar.dragOverlay.convert(sectionRectInOutline, from: sidebar.outline)
-        let downInOverlay = sidebar.dragOverlay.convert(downEvent.locationInWindow, from: nil)
+        let startRectInOverlay = overlay.convert(sectionRectInOutline, from: sidebar.outline)
+        let downInOverlay = overlay.convert(downEvent.locationInWindow, from: nil)
+        let grabFractionX = startRectInOverlay.width > 1
+            ? min(0.95, max(0.05, (downInOverlay.x - startRectInOverlay.minX) / startRectInOverlay.width))
+            : 0.5
+        let grabFractionY = startRectInOverlay.height > 1
+            ? min(1, max(0, (downInOverlay.y - startRectInOverlay.minY) / startRectInOverlay.height))
+            : 0.25
+
+        let motion = TabAnimationPolicy.layout(
+            reduceMotion: reduceMotionProvider(),
+            style: preferences.animationStyle
+        )
+        let physicsStyle = SidebarGroupDragPhysics.Style.from(
+            motion: motion,
+            animationStyle: preferences.animationStyle
+        )
+        let now = nowProvider()
+        var physics = SidebarGroupDragPhysics(
+            style: physicsStyle,
+            pivotFractionX: grabFractionX,
+            pivotFractionY: grabFractionY
+        )
+        let downScreenPoint = window.convertPoint(toScreen: downEvent.locationInWindow)
+        let downTimestamp = downEvent.timestamp > 0 ? downEvent.timestamp : (now - (1.0 / 60.0))
+        physics.recordPointer(screenPoint: downScreenPoint, timestamp: downTimestamp)
 
         let liftView = SidebarGroupLiftView(frame: startRectInOverlay)
         liftView.configure(
@@ -279,8 +345,14 @@ final class SidebarTabDragCoordinator {
             key: window.isKeyWindow,
             appearance: sidebar.effectiveAppearance
         )
-        liftView.setElevated(true, appearance: sidebar.effectiveAppearance, animated: true)
-        sidebar.dragOverlay.addSubview(liftView)
+        overlay.addSubview(liftView)
+        liftView.setElevated(
+            true,
+            appearance: sidebar.effectiveAppearance,
+            motion: motion,
+            snappy: preferences.animationStyle == "snappy",
+            animated: true
+        )
 
         // Hide the underlying outline rows belonging to this group section.
         let hiddenIDs = groupModel.draggedRowIDs
@@ -297,17 +369,27 @@ final class SidebarTabDragCoordinator {
         activeGroup = ActiveGroupDrag(
             group: group,
             model: groupModel,
+            overlay: overlay,
+            startOriginXInOverlay: startRectInOverlay.minX,
             startPointerYInOverlay: downInOverlay.y,
             startOriginYInOverlay: startRectInOverlay.minY,
-            liftView: liftView
+            liftView: liftView,
+            physics: physics,
+            lastPhysicsTimestamp: now,
+            isSettlingPhysics: false
         )
         mode = .localGroup
         sawPressedMouseButton = (mouseButtonsProvider() & 1) != 0
+        mouseButtonReleasedTimestamp = nil
         lastScreenPoint = window.convertPoint(toScreen: currentEvent.locationInWindow)
 
         installMonitors(for: window)
         startAutoscrollTimer()
-        handlePointerMoved(to: lastScreenPoint)
+        startGroupDisplayLink(for: sidebar)
+        handlePointerMoved(
+            to: lastScreenPoint,
+            eventTimestamp: currentEvent.timestamp > 0 ? currentEvent.timestamp : nil
+        )
     }
 
     // MARK: - Event Monitors
@@ -322,8 +404,12 @@ final class SidebarTabDragCoordinator {
             case .leftMouseDragged:
                 if (self.mouseButtonsProvider() & 1) != 0 {
                     self.sawPressedMouseButton = true
+                    self.mouseButtonReleasedTimestamp = nil
                 }
-                self.handlePointerMoved(to: NSEvent.mouseLocation)
+                self.handlePointerMoved(
+                    to: NSEvent.mouseLocation,
+                    eventTimestamp: event.timestamp > 0 ? event.timestamp : nil
+                )
                 return nil
             case .leftMouseUp:
                 self.handlePointerReleased(at: NSEvent.mouseLocation)
@@ -393,12 +479,50 @@ final class SidebarTabDragCoordinator {
         autoscrollTimer = nil
     }
 
+    private func startGroupDisplayLink(for sidebar: SidebarTabBarView) {
+        stopGroupDisplayLink()
+        let proxy = DisplayLinkProxy(coordinator: self)
+        let link = sidebar.displayLink(target: proxy, selector: #selector(DisplayLinkProxy.step(_:)))
+        link.add(to: .main, forMode: .common)
+        groupDisplayLink = link
+    }
+
+    private func stopGroupDisplayLink() {
+        groupDisplayLink?.invalidate()
+        groupDisplayLink = nil
+    }
+
+    private func groupOverlayView(for sidebar: SidebarTabBarView) -> NSView {
+        sidebar.controller?.groupDragOverlay ?? sidebar.dragOverlay
+    }
+
+    /// Advances the lifted group card's grab-pivot wobble spring (called by CADisplayLink and
+    /// as a deterministic fallback during pointer updates / 60 Hz ticks).
+    func stepGroupPhysics() {
+        guard var drag = activeGroup else {
+            stopGroupDisplayLink()
+            return
+        }
+        let now = nowProvider()
+        let dt = now - drag.lastPhysicsTimestamp
+        guard dt >= 0.0005 else {
+            return
+        }
+        drag.lastPhysicsTimestamp = now
+        drag.physics.step(dt: dt, now: now, isSettling: drag.isSettlingPhysics)
+        drag.liftView.applyTilt(drag.physics.rotationTransform(in: drag.liftView.bounds))
+        activeGroup = drag
+    }
+
     // MARK: - Pointer Tracking
 
-    func handlePointerMoved(to screenPoint: NSPoint) {
+    func handlePointerMoved(to screenPoint: NSPoint, eventTimestamp: Double? = nil) {
         if activeGroup != nil {
+            guard !isSettling else {
+                return
+            }
             lastScreenPoint = screenPoint
-            updateGroupPosition(screenPoint: screenPoint)
+            updateGroupPosition(screenPoint: screenPoint, eventTimestamp: eventTimestamp)
             return
         }
         guard let sidebar, let window = sidebar.window, active != nil else {
@@ -453,25 +577,45 @@ final class SidebarTabDragCoordinator {
         }
     }
 
-    private func updateGroupPosition(screenPoint: NSPoint) {
+    private func updateGroupPosition(
+        screenPoint: NSPoint,
+        recordVelocity: Bool = true,
+        eventTimestamp: Double? = nil
+    ) {
         guard let sidebar, let window = sidebar.window, var drag = activeGroup else {
             return
         }
-        let pointerInOverlay = sidebar.dragOverlay.convert(window.convertPoint(fromScreen: screenPoint), from: nil)
+        let pointerInOverlay = drag.overlay.convert(window.convertPoint(fromScreen: screenPoint), from: nil)
+        let scrollInOverlay = drag.overlay.convert(sidebar.scroll.bounds, from: sidebar.scroll)
         let rawOriginY = drag.startOriginYInOverlay + (pointerInOverlay.y - drag.startPointerYInOverlay)
-        let minOriginY: CGFloat = -12
-        let maxOriginY = max(minOriginY, sidebar.dragOverlay.bounds.height - SidebarTabDragModel.headerHeight)
+        let minOriginY = scrollInOverlay.minY - 12
+        let maxOriginY = max(minOriginY, scrollInOverlay.maxY - SidebarTabDragModel.headerHeight)
         let clampedOriginY = min(maxOriginY, max(minOriginY, rawOriginY))
 
         let width = sidebar.outline.bounds.width
         drag.liftView.frame = NSRect(
-            x: 0,
+            x: drag.startOriginXInOverlay,
             y: clampedOriginY,
             width: width,
             height: drag.model.draggedHeight
         )
 
-        let topInOutline = sidebar.outline.convert(NSPoint(x: 0, y: drag.liftView.frame.minY), from: sidebar.dragOverlay).y
+        if recordVelocity {
+            let now = nowProvider()
+            let sampleTime = eventTimestamp ?? now
+            drag.physics.recordPointer(screenPoint: screenPoint, timestamp: sampleTime)
+            let dt = now - drag.lastPhysicsTimestamp
+            if dt >= 0.0005 {
+                drag.lastPhysicsTimestamp = now
+                drag.physics.step(dt: dt, now: now, isSettling: false)
+                drag.liftView.applyTilt(drag.physics.rotationTransform(in: drag.liftView.bounds))
+            }
+        }
+
+        let topInOutline = sidebar.outline.convert(
+            NSPoint(x: drag.liftView.frame.minX, y: drag.liftView.frame.minY),
+            from: drag.overlay
+        ).y
         let changed = drag.model.updateTarget(forLiftedOriginY: topInOutline)
         activeGroup = drag
         if changed {
@@ -884,7 +1028,7 @@ final class SidebarTabDragCoordinator {
             width: sidebar.outline.bounds.width,
             height: drag.model.draggedHeight
         )
-        let landingRect = sidebar.dragOverlay.convert(landingInOutline, from: sidebar.outline)
+        let landingRect = drag.overlay.convert(landingInOutline, from: sidebar.outline)
 
         let performCommit: () -> Void = { [weak self] in
             guard let self, self.sessionGeneration == expected else {
@@ -907,24 +1051,36 @@ final class SidebarTabDragCoordinator {
             self.finishCleanup()
         }
 
+        let preferences = TabStripPreferences()
         let motion = TabAnimationPolicy.layout(
-            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-            style: TabStripPreferences().animationStyle
+            reduceMotion: reduceMotionProvider(),
+            style: preferences.animationStyle
         )
         guard animated && motion != .immediate else {
             performCommit()
             return
         }
 
+        var settlingDrag = drag
+        settlingDrag.isSettlingPhysics = true
+        activeGroup = settlingDrag
+
         pendingSettleCompletion = performCommit
-        drag.liftView.setElevated(false, appearance: sidebar.effectiveAppearance, animated: true)
+        let snappy = preferences.animationStyle == "snappy"
+        settlingDrag.liftView.setElevated(
+            false,
+            appearance: sidebar.effectiveAppearance,
+            motion: motion,
+            snappy: snappy,
+            animated: true
+        )
         let duration: TimeInterval = motion == .moving
-            ? (TabStripPreferences().animationStyle == "snappy" ? 0.14 : 0.19)
+            ? (snappy ? 0.16 : 0.21)
             : 0.10
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            drag.liftView.animator().frame = landingRect
+            settlingDrag.liftView.animator().frame = landingRect
         } completionHandler: {
             Task { @MainActor in
                 performCommit()
@@ -985,6 +1141,7 @@ final class SidebarTabDragCoordinator {
         pendingSettleCompletion = nil
         removeMonitors()
         stopAutoscrollTimer()
+        stopGroupDisplayLink()
         tearOffPreview.tearDown()
 
         if let drag = active {
@@ -999,6 +1156,7 @@ final class SidebarTabDragCoordinator {
         activeGroup = nil
         mode = .idle
         sawPressedMouseButton = false
+        mouseButtonReleasedTimestamp = nil
 
         guard let sidebar else {
             return
@@ -1290,14 +1448,37 @@ final class SidebarTabDragCoordinator {
     }
 
     private func autoscrollTick() {
+        if activeGroup != nil {
+            stepGroupPhysics()
+        }
         if (active != nil || activeGroup != nil) && !isSettling {
             let pressed = (mouseButtonsProvider() & 1) != 0
             if pressed {
                 sawPressedMouseButton = true
+                mouseButtonReleasedTimestamp = nil
             } else if sawPressedMouseButton {
-                // System UI (e.g. Mission Control or an alert) swallowed the mouse-up; recover cleanly.
-                cancel(animated: false)
-                return
+                // NSEvent.pressedMouseButtons polls HID state ahead of the AppKit event queue.
+                // Skip if a .leftMouseUp is already queued, and otherwise wait through a brief
+                // grace period so a normal drop during a main-thread hitch is never cancelled.
+                let hasQueuedMouseUp = NSApp.nextEvent(
+                    matching: .leftMouseUp,
+                    until: .distantPast,
+                    inMode: .default,
+                    dequeue: false
+                ) != nil
+                if hasQueuedMouseUp {
+                    mouseButtonReleasedTimestamp = nil
+                } else {
+                    let now = nowProvider()
+                    if let releasedAt = mouseButtonReleasedTimestamp {
+                        if now - releasedAt >= Self.lostMouseUpGracePeriod {
+                            cancel(animated: false)
+                            return
+                        }
+                    } else {
+                        mouseButtonReleasedTimestamp = now
+                    }
+                }
             }
         }
         guard let sidebar, let window = sidebar.window else {
@@ -1346,7 +1527,7 @@ final class SidebarTabDragCoordinator {
         if active != nil {
             updateLocalPosition(screenPoint: lastScreenPoint)
         } else if activeGroup != nil {
-            updateGroupPosition(screenPoint: lastScreenPoint)
+            updateGroupPosition(screenPoint: lastScreenPoint, recordVelocity: false)
         } else if let ext = external {
             updateExternalPreview(
                 tab: ext.tab,
@@ -1372,7 +1553,7 @@ final class SidebarTabDragCoordinator {
                 break
             }
         } else if activeGroup != nil {
-            updateGroupPosition(screenPoint: lastScreenPoint)
+            updateGroupPosition(screenPoint: lastScreenPoint, recordVelocity: false)
         } else if let ext = external {
             updateExternalPreview(
                 tab: ext.tab,
@@ -1469,6 +1650,9 @@ final class SidebarTabDragCoordinator {
     }
 
     private func isSourceWindowOccluded(at screenPoint: NSPoint, sourceWindow: NSWindow) -> Bool {
+        if let provider = sourceWindowOccludedProvider {
+            return provider(screenPoint, sourceWindow)
+        }
         guard let manager = sidebar?.controller?.manager else {
             return false
         }
@@ -1561,10 +1745,36 @@ final class SidebarTabDragCoordinator {
     }
 }
 
-/// Floating elevated section card lifted into `dragOverlay` while reordering a group/session section.
+/// Non-hit-testing flipped container inside `SidebarGroupLiftView`.
+@MainActor
+private final class FlippedGroupDragContainer: NSView {
+    override var isFlipped: Bool {
+        true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+}
+
+/// Floating Liquid Glass section card lifted into the window-level `groupDragOverlay`
+/// while reordering a group/session section. Matches Rex's 1.00× crisp layout, 20 pt continuous
+/// corner radius (clamped to capsule radius for collapsed headers), outer-only elevation shadow,
+/// and grab-pivot wobble transform.
 @MainActor
 private final class SidebarGroupLiftView: NSView {
-    private let backdrop = NSView()
+    private static let horizontalInset: CGFloat = 6
+    private static let maxCornerRadius: CGFloat = 20
+    private static let shadowSpreadPadding: CGFloat = 48
+
+    private let cardHost = FlippedGroupDragContainer()
+    private let shadowCutout = FlippedGroupDragContainer()
+    private let shadowCutoutMask = CAShapeLayer()
+    private let shadowView = FlippedGroupDragContainer()
+    private let glassContainer = FlippedGroupDragContainer()
+    private var glassView: NSView?
+    private var fallbackRimLayer: CALayer?
+    private let contentContainer = FlippedGroupDragContainer()
     private var headerView: SidebarGroupHeader?
     private var tabViews: [TabItemView] = []
 
@@ -1579,13 +1789,69 @@ private final class SidebarGroupLiftView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        layer?.masksToBounds = false
         setAccessibilityElement(false)
 
-        backdrop.wantsLayer = true
-        backdrop.layer?.cornerRadius = 12
-        backdrop.layer?.borderWidth = 0.5
-        backdrop.setAccessibilityElement(false)
-        addSubview(backdrop)
+        cardHost.wantsLayer = true
+        cardHost.layer?.masksToBounds = false
+        cardHost.setAccessibilityElement(false)
+        addSubview(cardHost)
+
+        // Outer-only shadow wrapper: masks out the rounded card interior so drop shadow
+        // never muddies the translucent Liquid Glass backdrop.
+        shadowCutout.wantsLayer = true
+        shadowCutout.layer?.masksToBounds = false
+        shadowCutout.alphaValue = 0
+        shadowCutout.setAccessibilityElement(false)
+        cardHost.addSubview(shadowCutout)
+
+        shadowView.wantsLayer = true
+        shadowView.layer?.masksToBounds = false
+        shadowView.layer?.backgroundColor = NSColor.black.cgColor
+        shadowView.setAccessibilityElement(false)
+        shadowCutout.addSubview(shadowView)
+
+        glassContainer.wantsLayer = true
+        glassContainer.layer?.masksToBounds = false
+        glassContainer.alphaValue = 0
+        glassContainer.setAccessibilityElement(false)
+        cardHost.addSubview(glassContainer)
+
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView(frame: .zero)
+            glass.wantsLayer = true
+            glass.style = .regular
+            glass.cornerRadius = Self.maxCornerRadius
+            glass.setAccessibilityElement(false)
+            glassContainer.addSubview(glass)
+            glassView = glass
+        } else {
+            let material = NSVisualEffectView(frame: .zero)
+            material.material = .popover
+            material.blendingMode = .withinWindow
+            material.state = .active
+            material.wantsLayer = true
+            material.layer?.cornerRadius = Self.maxCornerRadius
+            material.layer?.cornerCurve = .continuous
+            material.layer?.masksToBounds = true
+            material.setAccessibilityElement(false)
+            glassContainer.addSubview(material)
+            glassView = material
+
+            let rim = CALayer()
+            rim.cornerRadius = Self.maxCornerRadius
+            rim.cornerCurve = .continuous
+            rim.borderWidth = 1
+            glassContainer.layer?.addSublayer(rim)
+            fallbackRimLayer = rim
+        }
+
+        // Content stays a sibling above `glassContainer` so fading the glass shell in/out
+        // during pop-out and settle never blinks or fades the session title and tab rows.
+        contentContainer.wantsLayer = true
+        contentContainer.layer?.masksToBounds = false
+        contentContainer.setAccessibilityElement(false)
+        cardHost.addSubview(contentContainer)
     }
 
     @available(*, unavailable)
@@ -1603,18 +1869,27 @@ private final class SidebarGroupLiftView: NSView {
         key: Bool,
         appearance: NSAppearance
     ) {
+        self.appearance = appearance
         headerView?.removeFromSuperview()
         tabViews.forEach { $0.removeFromSuperview() }
         tabViews = []
 
         let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        backdrop.layer?.backgroundColor = chrome.bar.withAlphaComponent(dark ? 0.92 : 0.94).cgColor
-        backdrop.layer?.borderColor = NSColor.labelColor.withAlphaComponent(dark ? 0.16 : 0.10).cgColor
+        if #available(macOS 26.0, *), let glass = glassView as? NSGlassEffectView {
+            glass.tintColor = chrome.bar.withAlphaComponent(dark ? 0.14 : 0.10)
+        } else if let rim = fallbackRimLayer {
+            rim.borderColor = NSColor.white.withAlphaComponent(dark ? 0.18 : 0.65).cgColor
+        }
+
+        shadowView.layer?.shadowColor = NSColor.black.cgColor
+        shadowView.layer?.shadowOpacity = dark ? 0.36 : 0.18
+        shadowView.layer?.shadowRadius = 14
+        shadowView.layer?.shadowOffset = CGSize(width: 0, height: 6)
 
         let header = SidebarGroupHeader(group: group, sidebar: sidebar)
         header.isHoverSuppressed = true
         header.setAccessibilityElement(false)
-        addSubview(header)
+        contentContainer.addSubview(header)
         headerView = header
 
         for tab in visibleTabs {
@@ -1631,58 +1906,103 @@ private final class SidebarGroupLiftView: NSView {
                 preferences: preferences,
                 windowPresence: presence
             )
-            addSubview(cell)
+            contentContainer.addSubview(cell)
             tabViews.append(cell)
         }
         needsLayout = true
         layoutSubtreeIfNeeded()
     }
 
-    func setElevated(_ elevated: Bool, appearance: NSAppearance, animated: Bool) {
+    func applyTilt(_ transform: CATransform3D) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cardHost.layer?.transform = transform
+        CATransaction.commit()
+    }
+
+    func setElevated(
+        _ elevated: Bool,
+        appearance: NSAppearance,
+        motion: TabAnimationPolicy,
+        snappy: Bool,
+        animated: Bool
+    ) {
         let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        guard let layer = backdrop.layer else {
+        shadowView.layer?.shadowOpacity = dark ? 0.36 : 0.18
+
+        let targetAlpha: CGFloat = elevated ? 1 : 0
+        guard animated && motion != .immediate else {
+            glassContainer.alphaValue = targetAlpha
+            shadowCutout.alphaValue = targetAlpha
             return
         }
-        let targetOpacity: Float = elevated ? (dark ? 0.36 : 0.20) : 0
-        let targetRadius: CGFloat = elevated ? 12 : 0
-        let targetOffset = elevated ? CGSize(width: 0, height: -4) : .zero
-        let targetBackdropAlpha: CGFloat = elevated ? 1 : 0
 
-        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.14
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                backdrop.animator().alphaValue = targetBackdropAlpha
-            }
-            let group = CAAnimationGroup()
-            group.duration = 0.14
-            group.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            let op = CABasicAnimation(keyPath: "shadowOpacity")
-            op.fromValue = layer.presentation()?.shadowOpacity ?? layer.shadowOpacity
-            op.toValue = targetOpacity
-            let rad = CABasicAnimation(keyPath: "shadowRadius")
-            rad.fromValue = layer.presentation()?.shadowRadius ?? layer.shadowRadius
-            rad.toValue = targetRadius
-            group.animations = [op, rad]
-            layer.add(group, forKey: "groupDragElevation")
+        let duration: TimeInterval
+        if elevated {
+            duration = motion == .moving ? (snappy ? 0.10 : 0.12) : 0.10
         } else {
-            layer.removeAnimation(forKey: "groupDragElevation")
-            backdrop.alphaValue = targetBackdropAlpha
+            duration = motion == .moving ? (snappy ? 0.16 : 0.21) : 0.10
         }
-        layer.shadowColor = NSColor.black.cgColor
-        layer.shadowOpacity = targetOpacity
-        layer.shadowRadius = targetRadius
-        layer.shadowOffset = targetOffset
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            glassContainer.animator().alphaValue = targetAlpha
+            shadowCutout.animator().alphaValue = targetAlpha
+        }
     }
 
     override func layout() {
         super.layout()
-        backdrop.frame = NSRect(
-            x: 5,
-            y: 3,
-            width: max(0, bounds.width - 10),
+        cardHost.frame = bounds
+        contentContainer.frame = bounds
+
+        let cardRect = NSRect(
+            x: Self.horizontalInset,
+            y: 2,
+            width: max(0, bounds.width - Self.horizontalInset * 2),
             height: max(0, bounds.height - 2)
         )
+        let radius = min(Self.maxCornerRadius, max(0, floor(cardRect.height / 2)))
+
+        glassContainer.frame = cardRect
+        glassView?.frame = glassContainer.bounds
+        if #available(macOS 26.0, *), let glass = glassView as? NSGlassEffectView {
+            glass.cornerRadius = radius
+        } else {
+            glassView?.layer?.cornerRadius = radius
+            fallbackRimLayer?.frame = glassContainer.bounds
+            fallbackRimLayer?.cornerRadius = radius
+        }
+
+        let pad = Self.shadowSpreadPadding
+        shadowCutout.frame = bounds.insetBy(dx: -pad, dy: -pad)
+        let cardInCutout = NSRect(
+            x: cardRect.minX + pad,
+            y: cardRect.minY + pad,
+            width: cardRect.width,
+            height: cardRect.height
+        )
+        shadowView.frame = cardInCutout
+        shadowView.layer?.cornerRadius = radius
+        shadowView.layer?.cornerCurve = .continuous
+        if cardRect.width > 0, cardRect.height > 0 {
+            let shadowPath = CGPath(
+                roundedRect: shadowView.bounds,
+                cornerWidth: radius,
+                cornerHeight: radius,
+                transform: nil
+            )
+            shadowView.layer?.shadowPath = shadowPath
+
+            let maskPath = CGMutablePath()
+            maskPath.addRect(shadowCutout.bounds)
+            maskPath.addRoundedRect(in: cardInCutout, cornerWidth: radius, cornerHeight: radius)
+            shadowCutoutMask.frame = shadowCutout.bounds
+            shadowCutoutMask.path = maskPath
+            shadowCutoutMask.fillRule = .evenOdd
+            shadowCutout.layer?.mask = shadowCutoutMask
+        }
+
         headerView?.frame = NSRect(x: 10, y: 7, width: max(0, bounds.width - 20), height: 25)
         let rowWidth = max(0, bounds.width - SidebarTabDragModel.tabHorizontalInset * 2)
         for (index, cell) in tabViews.enumerated() {

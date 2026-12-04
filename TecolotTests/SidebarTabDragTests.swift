@@ -431,6 +431,7 @@ struct SidebarTabDragTests {
         window.contentView?.layoutSubtreeIfNeeded()
         owner.sidebar.reload()
         window.contentView?.layoutSubtreeIfNeeded()
+        owner.sidebar.dragCoordinator.sourceWindowOccludedProvider = { _, _ in false }
 
         let row0 = owner.sidebar.outline.row(forItem: t0)
         let cell0 = try #require(owner.sidebar.outline.view(atColumn: 0, row: row0, makeIfNecessary: true) as? TabItemView)
@@ -577,6 +578,7 @@ struct SidebarTabDragTests {
         window.contentView?.layoutSubtreeIfNeeded()
         owner.sidebar.reload()
         window.contentView?.layoutSubtreeIfNeeded()
+        owner.sidebar.dragCoordinator.sourceWindowOccludedProvider = { _, _ in false }
 
         let header0Row = owner.sidebar.outline.row(forItem: g0)
         let header0 = try #require(owner.sidebar.outline.view(atColumn: 0, row: header0Row, makeIfNecessary: true) as? SidebarGroupHeader)
@@ -621,6 +623,159 @@ struct SidebarTabDragTests {
         #expect(!g1.isCollapsed)
         g1Header.mouseUp(with: try mouseEvent(.leftMouseUp, location: g1Mid, window: window))
         #expect(g1.isCollapsed)
+    }
+
+    @Test func groupDragPhysicsRespondsToHorizontalVelocityAndRingsDownWithOvershoot() {
+        var physics = SidebarGroupDragPhysics(style: .natural, pivotFractionX: 0.5, pivotFractionY: 0.25)
+        var t: Double = 0
+        var x: CGFloat = 100
+        let dt = 1.0 / 120.0
+        physics.recordPointer(screenPoint: CGPoint(x: x, y: 300), timestamp: t)
+
+        // Whip right at +4800 pt/s for 0.12 s -> clockwise tilt peaks ~2..5 deg.
+        var maxPositiveDeg: CGFloat = 0
+        for _ in 0..<15 {
+            t += dt
+            x += 4800 * CGFloat(dt)
+            physics.recordPointer(screenPoint: CGPoint(x: x, y: 300), timestamp: t)
+            physics.step(dt: dt, now: t, isSettling: false)
+            maxPositiveDeg = max(maxPositiveDeg, physics.angleDegrees)
+        }
+        #expect(maxPositiveDeg > 2.0 && maxPositiveDeg < 5.0)
+
+        // Stop dead for 0.65 s -> underdamped spring crosses zero with opposite-side overshoot, then settles to 0.
+        var minOvershootDeg: CGFloat = 0
+        for _ in 0..<78 {
+            t += dt
+            physics.step(dt: dt, now: t, isSettling: false)
+            minOvershootDeg = min(minOvershootDeg, physics.angleDegrees)
+        }
+        #expect(minOvershootDeg < -0.05)
+        #expect(abs(physics.angleDegrees) < 0.05)
+
+        // Whip left -> counter-clockwise tilt, and extreme speed stays bounded within ±maxAngleDegrees.
+        var minLeftDeg: CGFloat = 0
+        for _ in 0..<24 {
+            t += dt
+            x -= 9000 * CGFloat(dt)
+            physics.recordPointer(screenPoint: CGPoint(x: x, y: 300), timestamp: t)
+            physics.step(dt: dt, now: t, isSettling: false)
+            minLeftDeg = min(minLeftDeg, physics.angleDegrees)
+        }
+        #expect(minLeftDeg < -2.5)
+        #expect(abs(minLeftDeg) <= physics.maxAngleDegrees + 0.5)
+    }
+
+    @Test func groupDragPhysicsAppliesOffCenterVerticalTorqueAndPivotTransform() {
+        // Pure downward vertical drag (vx = 0, vy = +400 pt/s):
+        // - Left-of-center grab tilts counter-clockwise (< 0)
+        // - Right-of-center grab tilts clockwise (> 0)
+        // - Centered grab stays flat (== 0)
+        let leftGrab = SidebarGroupDragPhysics(style: .natural, pivotFractionX: 0.2, pivotFractionY: 0.2)
+        let rightGrab = SidebarGroupDragPhysics(style: .natural, pivotFractionX: 0.8, pivotFractionY: 0.2)
+        let centerGrab = SidebarGroupDragPhysics(style: .natural, pivotFractionX: 0.5, pivotFractionY: 0.2)
+
+        #expect(leftGrab.targetAngleRadians(velocityX: 0, velocityY: 400) < -0.005)
+        #expect(rightGrab.targetAngleRadians(velocityX: 0, velocityY: 400) > 0.005)
+        #expect(abs(centerGrab.targetAngleRadians(velocityX: 0, velocityY: 400)) < 1e-6)
+
+        // Grab pivot point remains invariant under rotationTransform(in:).
+        var tilted = SidebarGroupDragPhysics(style: .natural, pivotFractionX: 0.25, pivotFractionY: 0.20)
+        tilted.recordPointer(screenPoint: CGPoint(x: 0, y: 0), timestamp: 0)
+        for i in 1...6 {
+            let t = Double(i) * 0.016
+            tilted.recordPointer(screenPoint: CGPoint(x: CGFloat(i) * 64, y: 0), timestamp: t)
+            tilted.step(dt: 0.016, now: t, isSettling: false)
+        }
+        #expect(tilted.angleDegrees > 0.5)
+
+        let bounds = CGRect(x: 0, y: 0, width: 260, height: 130)
+        let pivot = CGPoint(x: bounds.width * tilted.pivotFractionX, y: bounds.height * tilted.pivotFractionY)
+        let affine = CATransform3DGetAffineTransform(tilted.rotationTransform(in: bounds))
+        let transformedPivot = pivot.applying(affine)
+        #expect(abs(transformedPivot.x - pivot.x) < 1e-4)
+        #expect(abs(transformedPivot.y - pivot.y) < 1e-4)
+
+        // Disabled style (Reduce Motion / animation off) keeps angle strictly 0.
+        var disabled = SidebarGroupDragPhysics(style: .disabled, pivotFractionX: 0.2, pivotFractionY: 0.2)
+        disabled.recordPointer(screenPoint: CGPoint(x: 0, y: 0), timestamp: 0)
+        disabled.recordPointer(screenPoint: CGPoint(x: 200, y: -100), timestamp: 0.02)
+        disabled.step(dt: 0.02, now: 0.02, isSettling: false)
+        #expect(disabled.angleRadians == 0)
+        #expect(CATransform3DIsIdentity(disabled.rotationTransform(in: bounds)))
+    }
+
+    @Test func groupDragHostsLiftViewInWindowOverlayTiltsOnWhipAndRespectsReduceMotion() async throws {
+        let suite = "SidebarGroupWobble-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        SidebarPreferences.setStyle(.left, defaults: defaults)
+
+        let manager = TerminalWindowManager(registry: TerminalSessionRegistry())
+        manager.makeWindow = {
+            TerminalWindowController(group: $0, manager: manager, defaults: defaults)
+        }
+        defer { stop(manager) }
+
+        let g0 = manager.newGroup(tab: live("G0 Tab 1"))
+        manager.addTab(live("G0 Tab 2"), to: g0)
+        _ = manager.newGroup(tab: live("G1 Tab"))
+        let owner = try #require(manager.openWindow(group: g0) as? TerminalWindowController)
+        let window = try #require(owner.window)
+        window.setFrame(NSRect(x: 200, y: 200, width: 1000, height: 700), display: false)
+        window.contentView?.layoutSubtreeIfNeeded()
+        owner.sidebar.reload()
+        window.contentView?.layoutSubtreeIfNeeded()
+        owner.sidebar.dragCoordinator.sourceWindowOccludedProvider = { _, _ in false }
+
+        var clock: Double = 10.0
+        var reduceMotion = false
+        let coordinator = owner.sidebar.dragCoordinator
+        coordinator.nowProvider = { clock }
+        coordinator.reduceMotionProvider = { reduceMotion }
+
+        let row0 = owner.sidebar.outline.row(forItem: g0)
+        let header0 = try #require(owner.sidebar.outline.view(atColumn: 0, row: row0, makeIfNecessary: true) as? SidebarGroupHeader)
+        let headerMid = header0.convert(NSPoint(x: header0.bounds.midX, y: header0.bounds.midY), to: nil)
+        let down = try mouseEvent(.leftMouseDown, location: headerMid, window: window)
+        let dragStart = try mouseEvent(.leftMouseDragged, location: NSPoint(x: headerMid.x, y: headerMid.y - 6), window: window)
+
+        // 1. Lifted card mounts in window-level `groupDragOverlay` (above terminal pane, unclipped).
+        owner.sidebar.beginGroupDrag(group: g0, header: header0, downEvent: down, currentEvent: dragStart)
+        #expect(coordinator.currentGroupLiftSuperview === owner.groupDragOverlay)
+        let initialFrame = try #require(coordinator.currentGroupLiftFrame)
+
+        // 2. Whip rapidly +400 pt horizontally off-axis -> card stays locked to sidebar X and tilts clockwise.
+        let startScreen = window.convertPoint(toScreen: headerMid)
+        for i in 1...8 {
+            clock += 0.016
+            coordinator.handlePointerMoved(to: NSPoint(x: startScreen.x + CGFloat(i) * 50, y: startScreen.y))
+        }
+        let farRightFrame = try #require(coordinator.currentGroupLiftFrame)
+        #expect(abs(farRightFrame.minX - initialFrame.minX) < 0.5)
+        #expect(coordinator.currentGroupTiltDegrees > 1.0)
+
+        // 3. Releasing mid-whip settles and cleans up the window overlay cleanly.
+        coordinator.handlePointerReleased(at: NSPoint(x: startScreen.x + 400, y: startScreen.y), animated: true)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while coordinator.isActive, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!coordinator.isActive)
+        #expect(owner.groupDragOverlay.subviews.isEmpty)
+
+        // 4. With Reduce Motion enabled, fast horizontal whips keep tilt strictly 0°.
+        reduceMotion = true
+        clock += 1.0
+        owner.sidebar.beginGroupDrag(group: g0, header: header0, downEvent: down, currentEvent: dragStart)
+        for i in 1...8 {
+            clock += 0.016
+            coordinator.handlePointerMoved(to: NSPoint(x: startScreen.x + CGFloat(i) * 60, y: startScreen.y))
+        }
+        #expect(coordinator.currentGroupTiltDegrees == 0)
+        coordinator.cancel(animated: false)
+        #expect(!coordinator.isActive)
+        #expect(owner.groupDragOverlay.subviews.isEmpty)
     }
 
     // MARK: - Review Regression Tests
@@ -825,6 +980,7 @@ struct SidebarTabDragTests {
         window.contentView?.layoutSubtreeIfNeeded()
         owner.tabBar.configure(group: group)
         window.contentView?.layoutSubtreeIfNeeded()
+        owner.tabBar.dragController.sourceWindowOccludedProvider = { _, _ in false }
 
         let cell0 = try #require(owner.tabBar.cells.first { $0.tab === t0 })
         let cell2 = try #require(owner.tabBar.cells.first { $0.tab === t2 })
@@ -926,6 +1082,7 @@ struct SidebarTabDragTests {
         window.contentView?.layoutSubtreeIfNeeded()
         owner.tabBar.configure(group: group)
         window.contentView?.layoutSubtreeIfNeeded()
+        owner.tabBar.dragController.sourceWindowOccludedProvider = { _, _ in false }
 
         let cellD = try #require(owner.tabBar.cells.first { $0.tab === tD })
         let cellB = try #require(owner.tabBar.cells.first { $0.tab === tB })
@@ -982,8 +1139,12 @@ struct SidebarTabDragTests {
         owner.tabBar.dragController.begin(tab: t0, cell: cell0, downEvent: down, currentEvent: drag)
         #expect(owner.tabBar.dragController.isActive)
 
-        // Release hardware button without delivering a .leftMouseUp event -> autoscroll tick recovers.
+        // Release hardware button without delivering a .leftMouseUp event:
+        // must stay active through the grace period (so a normal drop is never prematurely cancelled),
+        // then recover cleanly once the grace period elapses.
         simulatedButtons = 0
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(owner.tabBar.dragController.isActive)
         let deadline = ContinuousClock.now + .seconds(1)
         while owner.tabBar.dragController.isActive, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
@@ -1146,5 +1307,112 @@ struct SidebarTabDragTests {
         w2.tabBar.dragController.commitFallbackDrop(tab: t0, from: g1, at: targetPt)
         #expect(g2.tabs.contains { $0 === t0 })
         #expect(!g1.tabs.contains { $0 === t0 })
+    }
+
+    @Test func tabChipMorphStartRectIsNeverNullAndExternalDropTranslatesLiveTabs() throws {
+        // 1. Compact .tabChip (36 pt tall) with .zero initial frame must never produce CGRect.null.
+        let chipDest = NSRect(x: 400, y: 400, width: 180, height: 36)
+        let chipStart = TabTearOffPreviewController.morphStartRect(
+            initialRowScreenFrame: .zero,
+            destination: chipDest,
+            style: .tabChip
+        )
+        #expect(!chipStart.isNull)
+        #expect(!chipStart.isEmpty)
+        #expect(chipStart.width > 100 && chipStart.height > 10)
+
+        let tab = live("SoleChip")
+        let preview = TabTearOffPreviewController()
+        defer { preview.tearDown() }
+        preview.show(
+            tab: tab,
+            chrome: TabStripChrome(theme: nil, opacity: 1, key: true, appearance: .currentDrawing()),
+            theme: nil,
+            appearance: .currentDrawing(),
+            preferences: TabStripPreferences(),
+            sourceWindowFrame: NSRect(x: 0, y: 0, width: 900, height: 600),
+            initialRowScreenFrame: .zero,
+            pointerScreenPoint: NSPoint(x: 500, y: 420),
+            grabFractionX: 0.5,
+            scale: 2,
+            animated: true,
+            style: .tabChip
+        )
+        let frame = try #require(preview.currentFrame)
+        #expect(!frame.isNull && !frame.isEmpty)
+        #expect(frame.origin.x.isFinite && frame.origin.y.isFinite)
+
+        // 2. External horizontal drop translates stale targetInsertion when a target tab closes mid-hover.
+        let (x, y, z, incoming) = (UUID(), UUID(), UUID(), UUID())
+        // Hovering before Z (index 2 in [X, Y, Z]); X closes -> live [Y, Z] -> inserts at 1 (before Z).
+        #expect(TabDragController.liveExternalInsertion(
+            draggedID: incoming,
+            snapshotIDs: [x, y, z],
+            targetInsertion: 2,
+            liveIDs: [y, z],
+            isSameGroup: false
+        ) == 1)
+
+        // End-to-end external preview in HorizontalTabBarView while target tab closes mid-hover.
+        let suite = "ExternalLiveDrop-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        SidebarPreferences.setStyle(.above, defaults: defaults)
+
+        let manager = TerminalWindowManager(registry: TerminalSessionRegistry())
+        manager.makeWindow = {
+            TerminalWindowController(group: $0, manager: manager, defaults: defaults)
+        }
+        defer { stop(manager) }
+
+        let srcTab = live("Incoming")
+        let srcGroup = manager.newGroup(tab: srcTab)
+        let dstA = live("Dst A")
+        let dstB = live("Dst B")
+        let dstC = live("Dst C")
+        let dstGroup = manager.newGroup(tab: dstA)
+        manager.addTab(dstB, to: dstGroup)
+        manager.addTab(dstC, to: dstGroup)
+
+        let dstWin = try #require(manager.openWindow(group: dstGroup) as? TerminalWindowController)
+        let window = try #require(dstWin.window)
+        window.setFrame(NSRect(x: 100, y: 100, width: 900, height: 600), display: false)
+        window.contentView?.layoutSubtreeIfNeeded()
+        dstWin.tabBar.configure(group: dstGroup)
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        // Hover over the leading edge of dstC (index 2 -> insert before dstC).
+        let cellC = try #require(dstWin.tabBar.cells.first { $0.tab === dstC })
+        let beforeCScreen = window.convertPoint(
+            toScreen: cellC.convert(NSPoint(x: 4, y: cellC.bounds.midY), to: nil)
+        )
+        dstWin.tabBar.dragController.updateExternalPreview(
+            tab: srcTab,
+            sourceGroup: srcGroup,
+            screenPoint: beforeCScreen,
+            showsLiftedTab: true
+        )
+        // dstA closes mid-hover while configure is deferred -> live group is [dstB, dstC].
+        manager.closeTab(dstA, in: dstGroup)
+        #expect(dstWin.tabBar.dragController.endExternalPreview(commit: true))
+        // Incoming tab must land BEFORE dstC ([dstB, srcTab, dstC]), NOT off-by-one at the end.
+        #expect(dstGroup.tabs.map(\.id) == [dstB.id, srcTab.id, dstC.id])
+    }
+
+    @Test func groupDragPhysicsRejectsSub4msHitchVelocitySpikes() {
+        var physics = SidebarGroupDragPhysics(style: .natural, pivotFractionX: 0.5, pivotFractionY: 0.25)
+        physics.recordPointer(screenPoint: CGPoint(x: 100, y: 300), timestamp: 1.000)
+        // Simulate a main-thread hitch delivering queued drag events 0.2 ms apart covering 10 pt.
+        // Without the 4 ms guard, 10 / 0.0002 = 50,000 pt/s would jerk the card straight to max tilt.
+        physics.recordPointer(screenPoint: CGPoint(x: 110, y: 300), timestamp: 1.0002)
+        physics.step(dt: 0.016, now: 1.016, isSettling: false)
+        #expect(physics.velocityX == 0)
+        #expect(physics.angleDegrees == 0)
+
+        // Once >= 4 ms elapses with a gentle 10 pt move over 20 ms (500 pt/s), velocity stays modest.
+        physics.recordPointer(screenPoint: CGPoint(x: 110, y: 300), timestamp: 1.020)
+        physics.step(dt: 0.020, now: 1.040, isSettling: false)
+        #expect(physics.velocityX > 0 && physics.velocityX < 600)
+        #expect(physics.angleDegrees > 0 && physics.angleDegrees < 1.0)
     }
 }

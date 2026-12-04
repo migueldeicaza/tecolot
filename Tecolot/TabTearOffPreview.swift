@@ -299,7 +299,7 @@ final class TabTearOffPreviewView: NSView {
 /// the floating detached-window tear-off preview panel.
 @MainActor
 final class TabTearOffPreviewController {
-    enum Style: Equatable {
+    nonisolated enum Style: Equatable, Sendable {
         /// Full scaled terminal window card shown when releasing over empty space opens a new window.
         case windowPreview
         /// Compact floating tab chip shown when dragging a sole tab across windows (no new window on desktop drop).
@@ -813,6 +813,23 @@ final class TabTearOffPreviewController {
         return topLeft
     }
 
+    /// Computes a safe, non-null starting rect for the tear-off morph animation.
+    /// Clamps insets so compact styles like `.tabChip` (36 pt tall) never produce `CGRect.null`.
+    nonisolated static func morphStartRect(
+        initialRowScreenFrame: NSRect,
+        destination: NSRect,
+        style: Style
+    ) -> NSRect {
+        if initialRowScreenFrame.width > 10 && initialRowScreenFrame.height > 10 {
+            return initialRowScreenFrame
+        }
+        let maxInset: CGFloat = style == .tabChip ? 8 : 24
+        let insetX = min(maxInset, max(0, floor(destination.width / 2) - 2))
+        let insetY = min(maxInset, max(0, floor(destination.height / 2) - 2))
+        let inset = destination.insetBy(dx: insetX, dy: insetY)
+        return inset.isNull || inset.isEmpty ? destination : inset
+    }
+
     func show(
         tab: TerminalTab,
         chrome: TabStripChrome,
@@ -883,9 +900,11 @@ final class TabTearOffPreviewController {
             style: preferences.animationStyle
         )
         if animated && motion == .moving {
-            let startRect = initialRowScreenFrame.width > 10 && initialRowScreenFrame.height > 10
-                ? initialRowScreenFrame
-                : destination.insetBy(dx: 24, dy: 24)
+            let startRect = Self.morphStartRect(
+                initialRowScreenFrame: initialRowScreenFrame,
+                destination: destination,
+                style: style
+            )
             activePanel.setFrame(startRect, display: true)
             activePanel.alphaValue = 0.85
             activePanel.orderFront(nil)
