@@ -93,6 +93,7 @@ enum SettingID: String, CaseIterable, Hashable {
     case appearanceFontSmoothing
     case appearanceBrightBold
     case appearanceFallbackFonts
+    case appearanceLineSpacing
     case appearanceCursor
     case appearanceBackgroundOpacity
     case appearanceLightTheme
@@ -673,6 +674,10 @@ extension SettingID {
             return subpageEntry(self, .advancedFontSettings, "Advanced Font Settings",
                            "Adjust font smoothing, bold text colors and fallback fonts.",
                            keywords: ["typography", "text", "glyphs", "fallback", "smoothing", "bold"])
+        case .appearanceLineSpacing:
+            return settingEntry(self, .appearance, "Line height",
+                           "Adjust the vertical spacing between lines of terminal text.",
+                           keywords: ["line height", "line spacing", "leading", "row height", "vertical spacing"])
         case .appearanceFontSmoothing:
             return settingEntry(self, .appearance, on: .advancedFontSettings, "Font smoothing",
                            "Thicken terminal glyph strokes with macOS font smoothing.",
