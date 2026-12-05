@@ -24,7 +24,7 @@
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>New Tecolot Window Here</string>
+				<string>New $(TECOLOT_APP_NAME) Window Here</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>openWindowHere</string>
@@ -32,14 +32,15 @@
 			<dict/>
 			<key>NSSendFileTypes</key>
 			<array>
-				<string>public.folder</string>
+				<string>public.directory</string>
+				<string>com.apple.resolvable</string>
 			</array>
 		</dict>
 		<dict>
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>New Tecolot Tab Here</string>
+				<string>New $(TECOLOT_APP_NAME) Tab Here</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>openTabHere</string>
@@ -47,7 +48,8 @@
 			<dict/>
 			<key>NSSendFileTypes</key>
 			<array>
-				<string>public.folder</string>
+				<string>public.directory</string>
+				<string>com.apple.resolvable</string>
 			</array>
 		</dict>
 	</array>

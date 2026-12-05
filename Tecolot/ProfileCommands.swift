@@ -48,12 +48,19 @@ enum WindowOpener {
     nonisolated static let newTabsUseCurrentProfileKey = "newTabsUseCurrentProfile"
     nonisolated static let newTabsUseCurrentProfileDefault = true
 
+    /// Opens a window for the spec. A window opened with the `.profile` or
+    /// `.saved` frame cascades from `cascadeFrom` when it is given, else
+    /// from the key or main terminal window.
     @discardableResult
-    static func openWindow(spec: LaunchSpec, initialFrame: TerminalWindowInitialFrame = .profile) -> NSWindow? {
+    static func openWindow(
+        spec: LaunchSpec,
+        initialFrame: TerminalWindowInitialFrame = .profile,
+        cascadeFrom: NSWindow? = nil
+    ) -> NSWindow? {
         let manager = TerminalWindowManager.shared
         let group = manager.newGroup(tab: TerminalTab(spec: spec))
         guard
-            let controller = manager.openWindow(group: group, initialFrame: initialFrame) as? TerminalWindowController,
+            let controller = manager.openWindow(group: group, initialFrame: initialFrame, cascadeFrom: cascadeFrom) as? TerminalWindowController,
             let window = controller.window else {
             return nil
         }

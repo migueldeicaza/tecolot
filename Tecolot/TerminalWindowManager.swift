@@ -156,7 +156,12 @@ final class TerminalWindowManager {
     }
 
     @discardableResult
-    func openWindow(group: TerminalTabGroup, startsGroup: Bool = true, initialFrame: TerminalWindowInitialFrame = .saved) -> any TerminalGroupWindow {
+    func openWindow(
+        group: TerminalTabGroup,
+        startsGroup: Bool = true,
+        initialFrame: TerminalWindowInitialFrame = .saved,
+        cascadeFrom: NSWindow? = nil
+    ) -> any TerminalGroupWindow {
         if let existing = window(showing: group) {
             if startsGroup, group.tabs.contains(where: \.isDormant) {
                 start(group)
@@ -169,7 +174,9 @@ final class TerminalWindowManager {
         if startsGroup {
             start(group)
         }
-        let cascade = controller(for: NSApp.keyWindow)?.window ?? controller(for: NSApp.mainWindow)?.window
+        let cascade = cascadeFrom
+            ?? controller(for: NSApp.keyWindow)?.window
+            ?? controller(for: NSApp.mainWindow)?.window
         let window = makeWindow?(group) ?? TerminalWindowController(group: group, manager: self)
         if let owner = window as? TerminalWindowController, let native = owner.window {
             let profile = group.selectedTab?.loadedWorkspace?.focusedController?.profile
