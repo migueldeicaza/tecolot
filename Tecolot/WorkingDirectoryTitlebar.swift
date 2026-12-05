@@ -39,9 +39,8 @@ enum TerminalWorkingDirectory {
 }
 
 /// The names of this Mac that a shell can put in an OSC 7 report.
-/// `ProcessInfo.hostName` can block for seconds on a network lookup, thus
-/// the names load in a background task. Until then, only "localhost" is
-/// local. Views that read the names update when the task completes.
+/// Names load in a background task. Until then, only "localhost" is local.
+/// Views that read the names update when the task completes.
 @Observable
 final class LocalHostNames {
     static let shared = LocalHostNames()
@@ -71,13 +70,9 @@ final class LocalHostNames {
     }
 
     nonisolated private static func lookUp() -> [String] {
-        var names = HostNames.current()
-        let name = ProcessInfo.processInfo.hostName
-        if !name.isEmpty {
-            let shortName = name.split(separator: ".").first.map(String.init) ?? name
-            names += [name, shortName, "\(shortName).local"]
-        }
-        return names
+        // Foundation's hostName may perform mDNS queries and prompt for local
+        // network access. gethostname supplies the names without a lookup.
+        HostNames.current()
     }
 }
 
