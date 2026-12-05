@@ -12,10 +12,21 @@ import SwiftTerm
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// The time that a launch which is not a default launch (for example, a
+    /// launch to perform a service) gets to deliver its request before the
+    /// startup window opens.
+    private static let launchRequestGracePeriod: DispatchTimeInterval = .seconds(1)
+
     private var didEnsureStartupWindow = false
+    /// False when the app was launched to perform a service, to open a
+    /// document or for another request, not as a plain launch.
+    private var isDefaultLaunch = true
+    private let folderServiceProvider = FolderServiceProvider()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
+        isDefaultLaunch = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
+        NSApp.servicesProvider = folderServiceProvider
         _ = SecureKeyboardEntry.shared
         CrashReporting.finishLaunch()
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
@@ -39,22 +50,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         didEnsureStartupWindow = true
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+            folderServiceProvider.finishStartup()
             return
         }
 
         DispatchQueue.main.async { [weak self] in
-            let hasTerminalWindow = NSApp.windows.contains { window in
-                !TerminalSessionRegistry.shared.controllers(for: window).isEmpty
+            guard let self else {
+                return
             }
+            let hasTerminalWindow = Self.hasTerminalWindow()
             // The windows of the last quit come back as they were. AppKit
             // restores no terminal window (see registerWindowIfAvailable).
             // These windows do not activate the app (LaunchSpec.activate).
             let restored = RestoreStore.shared.restore()
+            // Folders that a service sent during the launch open now, on
+            // top of the restored windows.
+            folderServiceProvider.finishStartup()
             guard !hasTerminalWindow, !restored else {
                 return
             }
-            self?.openStartupWindow()
+            guard !isDefaultLaunch else {
+                openStartupWindowIfNoTerminalWindow()
+                return
+            }
+            // The request of a service launch can arrive after this point.
+            // Wait for it, so that the request opens the only window.
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.launchRequestGracePeriod) { [weak self] in
+                self?.openStartupWindowIfNoTerminalWindow()
+            }
         }
+    }
+
+    private static func hasTerminalWindow() -> Bool {
+        NSApp.windows.contains { window in
+            !TerminalSessionRegistry.shared.controllers(for: window).isEmpty
+        }
+    }
+
+    private func openStartupWindowIfNoTerminalWindow() {
+        guard !Self.hasTerminalWindow() else {
+            return
+        }
+        openStartupWindow()
     }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
