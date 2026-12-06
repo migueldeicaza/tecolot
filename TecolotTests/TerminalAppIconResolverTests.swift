@@ -99,13 +99,16 @@ struct TerminalAppIconResolverTests {
     }
 
     @Test func bundledBrandImagesLoadFromTheApp() throws {
-        for command in ["bun", "git", "perl", "python", "php", "node", "ruby", "dotnet", "hermes", "opencode", "pi", "htop", "claude", "codex"] {
+        for command in [
+            "bun", "git", "perl", "python", "php", "node", "ruby", "dotnet", "hermes", "opencode",
+            "pi", "htop", "claude", "codex", "vim", "nvim", "vite", "docker", "vercel",
+        ] {
             let entry = ProgramGlyphCatalog.entry(forID: command)
             let name = try #require(entry.brandAsset)
             let image = try #require(NSImage(named: name))
             #expect(image.size.width > 0)
             #expect(image.size.height > 0)
-            #expect(image.isTemplate == ["pi", "htop", "claude", "codex"].contains(command))
+            #expect(image.isTemplate == ["pi", "htop", "claude", "codex", "nvim", "vercel"].contains(command))
         }
     }
 
@@ -121,12 +124,44 @@ struct TerminalAppIconResolverTests {
             ("opencode", "opencode"),
             ("pi", "pi"),
             ("htop", "htop"),
+            ("vi", "vim"),
+            ("nvim", "nvim"),
+            ("vite", "vite"),
+            ("vp", "vite"),
+            ("vpr", "vite"),
+            ("vpx", "vite"),
+            ("docker", "docker"),
+            ("vercel", "vercel"),
+            ("vc", "vercel"),
         ] {
             let path = "/opt/bin/" + executable
             let entry = ProgramGlyphCatalog.entry(forExecutablePath: path)
             #expect(entry.id == brand)
             #expect(entry.brandAsset == "TerminalBrand-" + brand)
             #expect(entry.iconPreference == .brandAsset)
+        }
+    }
+
+    @Test func viteAndVercelMatchTheirNodeCLIPaths() {
+        for (script, expectedID, expectedSource) in [
+            ("./node_modules/.bin/vite", "vite", ProgramMatch.Source.script),
+            ("/project/node_modules/vite/bin/vite.js", "vite", .script),
+            ("/project/node_modules/vite-plus/bin/vp", "vite", .script),
+            ("./node_modules/.bin/vpr", "vite", .script),
+            ("./node_modules/.bin/vpx", "vite", .script),
+            ("./node_modules/.bin/vc", "vercel", .script),
+            ("/project/node_modules/vercel/dist/vc.js", "vercel", .script),
+            ("/project/src/vite.js", "node", .argv0),
+            ("/project/src/vc.js", "node", .argv0),
+        ] {
+            let scan = InterpreterScanner.scanInterpreterArguments(
+                interpreter: .node,
+                arguments: ["node", script]
+            ) { "/project" }
+            let facts = ProcessFacts(name: "node", path: "/opt/bin/node", argv0: "node", script: scan.script)
+            let match = ProgramGlyphCatalog.matcher.match(candidates: [facts], isLocal: true)
+            #expect(match.id == expectedID)
+            #expect(match.source == expectedSource)
         }
     }
 

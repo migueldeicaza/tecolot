@@ -27,12 +27,13 @@ License: MIT. The license text is in VSCode-Icons-MIT.txt.
 The SVG files came from https://api.iconify.design/ with a 128 by 128
 output size.
 
-SVG Logos: Node.js, Ruby, .NET, Hermes, OpenCode
+SVG Logos: Node.js, Ruby, .NET, Hermes, OpenCode, Vim, Vite+, Docker, Vercel
 Source: https://icon-sets.iconify.design/logos/
-Icons: nodejs-icon-alt, ruby, dotnet, hermes, opencode-icon.
+Icons: nodejs-icon-alt, ruby, dotnet, hermes, opencode-icon, vim,
+viteplus-icon-dark, docker-icon, vercel-icon.
 License: CC0 1.0 Universal. The license text is in SVG-Logos-CC0.txt.
-The SVG files came from https://api.iconify.design/ with a 128 by 128
-output size.
+The SVG files came from Iconify. Tecolot uses the Vite+ icon for Vite and
+Vite+ and uses the Vercel icon as a template.
 
 Simple Icons: Pi, htop, Claude, OpenAI (Codex)
 Source: https://icon-sets.iconify.design/simple-icons/
@@ -40,6 +41,12 @@ Icons: pi, htop, claude, openai
 License: CC0 1.0 Universal. The license text is in Simple-Icons-CC0.txt.
 The SVG files came from https://api.iconify.design/ with a 128 by 128
 output size. Their image sets render as templates in Tecolot's tab tiles.
+
+Boxicons: Neovim
+Source: https://github.com/box-icons/boxicons-core/blob/main/svg/brands/bx-neovim.svg
+Iconify asset: bxl--neovim.svg.
+License: MIT. The license text is in Boxicons-MIT.txt.
+Tecolot uses the icon as a template.
 
 Bundled brand icons are used nominatively to identify running terminal
 programs and do not imply endorsement. For commands backed by a macOS

@@ -84,6 +84,24 @@ nonisolated enum ProgramGlyphCatalog {
             symbol: "chevron.left.forwardslash.chevron.right"
         ),
         Entry(
+            id: "vite",
+            displayName: "Vite",
+            background: Palette.charcoal,
+            commands: ["vite/bin/vite", "vp", "vpr", "vpx"],
+            brandAsset: "TerminalBrand-vite",
+            iconPreference: .brandAsset,
+            symbol: "bolt"
+        ),
+        Entry(
+            id: "vercel",
+            displayName: "Vercel",
+            background: Palette.charcoal,
+            commands: ["vercel/dist/vc", "vc"],
+            brandAsset: "TerminalBrand-vercel",
+            iconPreference: .brandAsset,
+            symbol: "triangle.fill"
+        ),
+        Entry(
             id: "bun",
             displayName: "Bun",
             background: Palette.amber,
@@ -233,6 +251,8 @@ nonisolated enum ProgramGlyphCatalog {
             displayName: "Neovim",
             background: Palette.teal,
             commands: ["neovim"],
+            brandAsset: "TerminalBrand-nvim",
+            iconPreference: .brandAsset,
             symbol: "pencil.line"
         ),
         Entry(
@@ -240,6 +260,8 @@ nonisolated enum ProgramGlyphCatalog {
             displayName: "Vim",
             background: Palette.teal,
             commands: ["vi", "view", "vimdiff"],
+            brandAsset: "TerminalBrand-vim",
+            iconPreference: .brandAsset,
             symbol: "pencil.line"
         ),
         Entry(id: "hx", displayName: "Helix", background: Palette.violet, commands: ["helix"], symbol: "pencil.line"),
@@ -249,7 +271,14 @@ nonisolated enum ProgramGlyphCatalog {
         Entry(id: "zellij", displayName: "Zellij", background: Palette.violet, symbol: "rectangle.split.2x2"),
         Entry(id: "kubectl", displayName: "Kubernetes", background: Palette.blue, commands: ["kube"], symbol: "shippingbox"),
         Entry(id: "k9s", displayName: "k9s", background: Palette.blue, symbol: "shippingbox"),
-        Entry(id: "docker", displayName: "Docker", background: Palette.blue, symbol: "shippingbox"),
+        Entry(
+            id: "docker",
+            displayName: "Docker",
+            background: 0x182638,
+            brandAsset: "TerminalBrand-docker",
+            iconPreference: .brandAsset,
+            symbol: "shippingbox"
+        ),
         Entry(id: "make", displayName: "Make", background: Palette.charcoal, commands: ["gmake"], symbol: "hammer"),
         Entry(id: "cargo", displayName: "Cargo", background: Palette.amber, commands: ["rustc"], symbol: "hammer"),
         Entry(
