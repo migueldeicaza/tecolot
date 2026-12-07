@@ -25,6 +25,9 @@ final class TerminalAppIconResolver {
     struct TabGlyph {
         let image: NSImage
         let isAppIcon: Bool
+        /// Full-bleed artwork for a colored tile, from the `tileAsset` of the
+        /// catalog entry. It is `nil` when an app icon fills the tile.
+        var tileArt: NSImage? = nil
     }
 
     /// Walks up from a local executable path to find its enclosing `.app` bundle, if any.
@@ -91,7 +94,7 @@ final class TerminalAppIconResolver {
             return cached
         }
         let bundlePath = enclosingAppBundlePath(for: match?.localPath)
-        let glyph: TabGlyph
+        var glyph: TabGlyph
         switch entry.iconPreference {
         case .installedApp:
             if let app = installedAppIcon(for: entry) {
@@ -121,6 +124,10 @@ final class TerminalAppIconResolver {
                     isAppIcon: false
                 )
             }
+        }
+        if !glyph.isAppIcon, let name = entry.tileAsset, let art = NSImage(named: name),
+           art.size.width > 0, art.size.height > 0 {
+            glyph.tileArt = art
         }
         tabGlyphCache[key] = glyph
         return glyph
