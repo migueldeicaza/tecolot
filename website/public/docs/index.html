@@ -1,11 +1,13 @@
 <!DOCTYPE html>
 <html lang="en" data-root="../">
 <head>
+  <!-- HELP CSP -->
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Documentation — Tecolot</title>
   <meta name="description" content="Getting started with Tecolot: installation, profiles, persistent and remote SSH sessions, default keyboard shortcuts, building from source, and crash reports.">
   <link rel="icon" type="image/png" href="../assets/owl-64.png">
+  <!-- WEBSITE ONLY START -->
   <script>
     (function () {
       var saved = localStorage.getItem("tecolot-site-theme");
@@ -14,9 +16,11 @@
       }
     })();
   </script>
+  <!-- WEBSITE ONLY END -->
   <link rel="stylesheet" href="../style.css">
 </head>
 <body>
+  <!-- WEBSITE ONLY START -->
   <header class="site-header">
     <div class="header-inner">
       <a class="brand" href="../">
@@ -45,7 +49,9 @@
       </div>
     </div>
   </header>
+  <!-- WEBSITE ONLY END -->
 
+  <!-- WEBSITE ONLY START -->
   <div class="frieze" aria-hidden="true">
     <svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
       <defs>
@@ -61,13 +67,14 @@
       <rect y="19" width="100%" height="7" fill="url(#frieze-blocks-docs)"/>
     </svg>
   </div>
+  <!-- WEBSITE ONLY END -->
 
   <main>
     <section class="page-header">
       <div class="container">
         <div class="eyebrow">
           <svg class="eyebrow-step" viewBox="0 0 18 10" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M1 9H5V2H11V9H14V5H17"/></svg>
-          <span>Documentation &middot; <span data-stable-version>latest</span></span>
+          <span>Documentation<!-- WEBSITE ONLY START --> &middot; <span data-stable-version>latest</span><!-- WEBSITE ONLY END --></span>
         </div>
         <h1>Getting started</h1>
         <p class="page-lead">Installation, profiles, persistent and remote sessions, default keyboard shortcuts, building from source, and crash report handling.</p>
@@ -93,7 +100,7 @@
           <h2 id="install">Install</h2>
           <p>Tecolot requires <strong>macOS 15.5 or later</strong>. Release builds are signed and notarized, and use Sparkle for optional automatic updates.</p>
           <ol>
-            <li>Download the DMG from the <a href="https://github.com/migueldeicaza/tecolot/releases/latest">latest GitHub release</a> (or visit the <a href="../download/">Download page</a>).</li>
+            <li>Download the DMG from the <a href="https://github.com/migueldeicaza/tecolot/releases/latest">latest GitHub release</a> (or visit the <a href="https://tecolot.com/download/">Download page</a>).</li>
             <li>Open the DMG and drag <code>Tecolot.app</code> to Applications.</li>
             <li>Launch Tecolot. It opens your default login shell immediately with automatic shell integration for Zsh, Fish, Nushell, Elvish, and compatible Bash sessions.</li>
           </ol>
@@ -118,7 +125,7 @@
           <h2 id="shortcuts">Default keyboard shortcuts</h2>
           <p>Every application shortcut listed below can be changed in <strong>Settings &rarr; Shortcuts</strong>. Profile-level terminal key mappings live in each profile&rsquo;s Keyboard &amp; Mouse settings.</p>
 
-          <div class="table-wrap" style="margin:18px 0 24px;">
+          <div class="table-wrap docs-shortcuts-table">
             <table>
               <thead>
                 <tr>
@@ -159,7 +166,7 @@
           <pre><code>git clone https://github.com/migueldeicaza/tecolot.git
 cd tecolot
 open Tecolot.xcodeproj</code></pre>
-          <p style="margin-top:16px;">Or build an unsigned Debug app from the command line:</p>
+          <p class="docs-build-alternative">Or build an unsigned Debug app from the command line:</p>
           <pre><code>xcodebuild -resolvePackageDependencies \
   -project Tecolot.xcodeproj \
   -scheme Tecolot
@@ -191,6 +198,7 @@ open ./build/Build/Products/Debug/Tecolot.app</code></pre>
     </div>
   </main>
 
+  <!-- WEBSITE ONLY START -->
   <footer class="site-footer">
     <div class="greca-rule" aria-hidden="true">
       <svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
@@ -242,7 +250,10 @@ open ./build/Build/Products/Debug/Tecolot.app</code></pre>
       <span>Built with SwiftTerm</span>
     </div>
   </footer>
+  <!-- WEBSITE ONLY END -->
 
+  <!-- WEBSITE ONLY START -->
   <script src="../site.js"></script>
+  <!-- WEBSITE ONLY END -->
 </body>
 </html>
