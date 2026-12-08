@@ -120,6 +120,8 @@ enum TerminalTabIconStack {
 
                 if !(index == 0 && pie) && resolved.isAppIcon {
                     drawAppIcon(resolved.image, in: interiorRect, grayscale: !isColored)
+                } else if !(index == 0 && pie), isColored, let art = resolved.tileArt {
+                    drawTileArt(art, in: interiorRect)
                 } else {
                     let topColor = background.blended(withFraction: 0.14, of: .white) ?? background
                     let bottomColor = background.blended(withFraction: 0.10, of: .black) ?? background
@@ -296,6 +298,26 @@ enum TerminalTabIconStack {
                 hints: [.interpolation: NSImageInterpolation.high.rawValue]
             )
         }
+    }
+
+    /// Draws full-bleed tile artwork so that it covers the clipped tile interior.
+    /// The artwork keeps its aspect ratio; a shorter rear card crops the top and bottom.
+    private static func drawTileArt(_ art: NSImage, in interior: NSRect) {
+        let fill = max(interior.width / art.size.width, interior.height / art.size.height)
+        let size = NSSize(width: art.size.width * fill, height: art.size.height * fill)
+        art.draw(
+            in: NSRect(
+                x: interior.midX - size.width / 2,
+                y: interior.midY - size.height / 2,
+                width: size.width,
+                height: size.height
+            ),
+            from: .zero,
+            operation: .sourceOver,
+            fraction: 1,
+            respectFlipped: true,
+            hints: [.interpolation: NSImageInterpolation.high.rawValue]
+        )
     }
 
     /// Draws an installed macOS `.app` icon full-bleed inside the clipped tile interior,

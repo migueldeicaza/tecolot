@@ -101,7 +101,7 @@ struct TerminalAppIconResolverTests {
     @Test func bundledBrandImagesLoadFromTheApp() throws {
         for command in [
             "bun", "git", "perl", "python", "php", "node", "ruby", "dotnet", "hermes", "opencode",
-            "pi", "htop", "claude", "codex", "vim", "nvim", "vite", "docker", "vercel",
+            "pi", "htop", "mc", "claude", "codex", "vim", "nvim", "vite", "docker", "vercel",
         ] {
             let entry = ProgramGlyphCatalog.entry(forID: command)
             let name = try #require(entry.brandAsset)
@@ -124,6 +124,8 @@ struct TerminalAppIconResolverTests {
             ("opencode", "opencode"),
             ("pi", "pi"),
             ("htop", "htop"),
+            ("mc", "mc"),
+            ("mcedit", "mc"),
             ("vi", "vim"),
             ("nvim", "nvim"),
             ("vite", "vite"),
@@ -163,6 +165,21 @@ struct TerminalAppIconResolverTests {
             #expect(match.id == expectedID)
             #expect(match.source == expectedSource)
         }
+    }
+
+    @Test func midnightCommanderUsesFullBleedTileArt() throws {
+        #expect(ProgramGlyphCatalog.entry(forID: "mc").tileAsset == "TerminalTile-mc")
+        let resolver = TerminalAppIconResolver()
+        let match = ProgramGlyphCatalog.matcher.match(executablePath: "/opt/bin/mc")
+        let glyph = resolver.resolvedTabIcon(for: match)
+        #expect(!glyph.isAppIcon)
+        let art = try #require(glyph.tileArt)
+        // The artwork has the 5:4 shape of the front tile interior.
+        #expect(abs(art.size.width / art.size.height - 1.25) < 0.01)
+
+        // An entry without tile artwork keeps the glyph tile.
+        let htop = ProgramGlyphCatalog.matcher.match(executablePath: "/opt/bin/htop")
+        #expect(resolver.resolvedTabIcon(for: htop).tileArt == nil)
     }
 
     @Test func antigravityUsesInstalledAppIconWhenAvailable() {
