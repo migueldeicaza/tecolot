@@ -115,11 +115,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    // Add "New Window" items to the dock menu
+    /// Adds the New Window items to the Dock menu.
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
         menu.addItem(ClosureMenuItem("New Window") {
-            WindowOpener.openWindow(spec: WindowOpener.inheritedWindowSpec())
+            WindowOpener.openNewWindow()
         })
 
         let profiles = AppModel.shared.profiles.profiles
@@ -128,7 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let submenu = NSMenu()
             for profile in profiles {
                 submenu.addItem(ClosureMenuItem(profile.name) {
-                    WindowOpener.openWindow(spec: WindowOpener.inheritedWindowSpec(profileID: profile.id))
+                    WindowOpener.openNewWindow(profileID: profile.id)
                 })
             }
             profileItem.submenu = submenu

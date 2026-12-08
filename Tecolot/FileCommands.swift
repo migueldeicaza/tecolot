@@ -33,7 +33,7 @@ struct FileCommands: Commands {
 
         CommandGroup(replacing: .newItem) {
             Button("New Window") {
-                WindowOpener.openWindow(spec: WindowOpener.inheritedWindowSpec())
+                WindowOpener.openNewWindow()
             }
             .appShortcut(.newWindow, store: shortcuts)
 
@@ -56,7 +56,7 @@ struct FileCommands: Commands {
             Menu("New Window with Profile") {
                 ForEach(profiles.profiles) { profile in
                     Button(profile.name) {
-                        WindowOpener.openWindow(spec: WindowOpener.inheritedWindowSpec(profileID: profile.id))
+                        WindowOpener.openNewWindow(profileID: profile.id)
                     }
                 }
             }
