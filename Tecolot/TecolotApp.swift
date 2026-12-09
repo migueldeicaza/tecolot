@@ -115,6 +115,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    /// Adds the New Window items to the Dock menu.
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        menu.addItem(ClosureMenuItem("New Window") {
+            WindowOpener.openNewWindow()
+        })
+
+        let profiles = AppModel.shared.profiles.profiles
+        if !profiles.isEmpty {
+            let profileItem = NSMenuItem(title: "New Window with Profile", action: nil, keyEquivalent: "")
+            let submenu = NSMenu()
+            for profile in profiles {
+                submenu.addItem(ClosureMenuItem(profile.name) {
+                    WindowOpener.openNewWindow(profileID: profile.id)
+                })
+            }
+            profileItem.submenu = submenu
+            menu.addItem(profileItem)
+        }
+        return menu
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let runningCount = TerminalClosePolicy.confirmationCount(in: TerminalSessionRegistry.shared.allControllers)
         let hasLiveProcess = runningCount > 0

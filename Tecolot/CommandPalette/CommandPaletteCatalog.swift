@@ -328,7 +328,7 @@ final class CommandPaletteCatalog {
             style: .standard(title: "New Window", accessory: shortcutAccessory(.newWindow)),
             keywords: ["open", "create"]
         ) {
-            WindowOpener.openWindow(spec: WindowOpener.inheritedWindowSpec())
+            WindowOpener.openNewWindow()
             return .dismiss(restoreFocus: false)
         })
 
@@ -1714,7 +1714,7 @@ final class CommandPaletteCatalog {
                     WindowOpener.openTab(spec: spec, targetWindow: owner?.window)
                     return .dismiss(restoreFocus: false)
                 case .newWindow:
-                    WindowOpener.openWindow(spec: WindowOpener.inheritedWindowSpec(profileID: profile.id))
+                    WindowOpener.openNewWindow(profileID: profile.id)
                     return .dismiss(restoreFocus: false)
                 }
             }

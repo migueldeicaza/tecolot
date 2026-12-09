@@ -88,6 +88,19 @@ enum WindowOpener {
         return window
     }
 
+    /// Opens a New Window with the inherited spec, cascaded from the front
+    /// terminal window. When the app is not active (for example, after a
+    /// pick from the Dock menu), no window is key or main. Without this
+    /// cascade source, the new window opens at the center of the screen,
+    /// possibly on top of another window.
+    @discardableResult
+    static func openNewWindow(profileID: TerminalProfile.ID? = nil) -> NSWindow? {
+        openWindow(
+            spec: inheritedWindowSpec(profileID: profileID),
+            cascadeFrom: frontTerminalWindow()
+        )
+    }
+
     /// The window that a new tab joins: the key or main window when it
     /// holds terminals, else the frontmost window that does. Other windows
     /// (Settings, Sessions) cannot hold a terminal tab.
