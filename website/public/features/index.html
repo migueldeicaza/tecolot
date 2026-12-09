@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Features — Tecolot</title>
-  <meta name="description" content="Complete feature reference for Tecolot: tab groups, pane cards, live activity, persistent and remote SSH sessions, Command Palette, Insert Path, 141 themes, and SwiftTerm protocols.">
+  <meta name="description" content="Complete feature reference for Tecolot: tab groups, pane cards, persistent and remote SSH sessions, 141 themes, Kitty protocols, Unicode 18 international support, BiDi text, and SwiftTerm terminal standards.">
   <link rel="icon" type="image/png" href="../assets/owl-64.png">
   <script>
     (function () {
@@ -70,7 +70,7 @@
           <span>Features</span>
         </div>
         <h1>Feature overview</h1>
-        <p class="page-lead">What Tecolot actually implements today across workspace management, persistent and remote sessions, keyboard navigation, themes, and terminal emulation.</p>
+        <p class="page-lead">What Tecolot implements today across workspace management, persistent and remote sessions, themes, Kitty protocols, international and BiDi text, and standards-compliant terminal emulation powered by <a href="https://github.com/migueldeicaza/SwiftTerm">SwiftTerm</a>.</p>
       </div>
     </section>
 
@@ -85,7 +85,10 @@
             <li><a href="#restoration">Restoration &amp; resume</a></li>
             <li><a href="#navigation">Palette, Insert Path &amp; keys</a></li>
             <li><a href="#profiles-themes">Profiles, fonts &amp; themes</a></li>
-            <li><a href="#emulation">Emulation, input &amp; graphics</a></li>
+            <li><a href="#kitty">Kitty protocols</a></li>
+            <li><a href="#international">International text &amp; input</a></li>
+            <li><a href="#bidi">Bidirectional text (BiDi)</a></li>
+            <li><a href="#emulation">Standards &amp; protocols</a></li>
             <li><a href="#performance">Performance &amp; macOS</a></li>
           </ul>
         </aside>
@@ -161,17 +164,98 @@
             </ul>
           </section>
 
-          <section class="feature-group" id="emulation">
-            <h2>Terminal emulation, input &amp; graphics</h2>
-            <p>Powered by SwiftTerm for broad standards compliance without a plugin layer.</p>
+          <section class="feature-group" id="kitty">
+            <h2>Kitty protocols</h2>
+            <p>SwiftTerm implements the full suite of modern Kitty terminal extensions&mdash;keyboard, graphics, clipboard, pointer shapes, and styled underlines&mdash;so editors, multiplexers, and TUIs get rich input and output out of the box.</p>
             <ul class="feature-list">
-              <li><strong>VT100 / Xterm / VT500.</strong> Normal and alternate screens, scrolling regions, horizontal margins, tab stops, synchronized output, focus reports, bracketed paste, built-in terminfo, <code>XTGETTCAP</code>, and <code>TERM_FEATURES</code>.</li>
-              <li><strong>Unicode 18 &amp; BiDi text.</strong> Emoji, combining characters, grapheme clusters, Unicode 18 width data, box-drawing and Powerline glyphs, and contextual Arabic and Hebrew bidirectional rendering.</li>
-              <li><strong>Color &amp; text styles.</strong> 16 ANSI, 256-color, and 24-bit TrueColor; bold (optional bright ANSI), italic, underline, strikethrough, faint, blink, and inverse.</li>
-              <li><strong>Keyboard &amp; mouse protocols.</strong> Kitty keyboard protocol, Option-as-Meta, configurable Backspace, X10/SGR/UTF-8/URxvt mouse reporting, DECSET 1007 alternate scroll, and quick mouse-reporting toggle (<kbd>&#8984;R</kbd>) for local selection.</li>
-              <li><strong>Inline graphics.</strong> Sixel, iTerm2, and Kitty graphics protocols (PNG, JPEG, raw RGB/RGBA, chunks, placements, crops, layers, animation, and Unicode placeholders, with cache limits and local-file restrictions).</li>
-              <li><strong>Links, clipboard &amp; shell integration.</strong> OSC 8 hyperlinks (configurable per profile), URL detection, OSC 52 clipboard, OSC 133 semantic prompts, and automatic shell integration for Zsh, Fish, Nushell, Elvish, and Bash.</li>
+              <li><strong>Kitty keyboard protocol (<code>CSI u</code>).</strong> Supports all five progressive-enhancement flags: disambiguated escape codes, key event types (press, repeat, release), alternate keys (shifted and base-layout keys), reporting all keys including standalone modifiers, and associated text. Primary and alternate screens maintain independent push/pop mode stacks (<code>CSI &gt;/&lt;/=/? u</code>).</li>
+              <li><strong>Kitty graphics protocol (<code>APC G</code>).</strong> Full image protocol coverage&mdash;passing all 268 pinned Ghostty graphics parity cases (0 missing)&mdash;with 24-bit RGB, 32-bit RGBA, PNG, and zlib DEFLATE payloads, chunked transfers, source cropping, cell offsets, three z-index render layers, relative parent/child placements, scrolling-region clipping, multi-frame animation playback and composition, and full deletion selectors.</li>
+              <li><strong>Unicode placeholders &amp; persistent graphics.</strong> Supports virtual placements and <code>U+10EEEE</code> Unicode placeholders (for multiplexers such as tmux), a 320&nbsp;MB per-screen image cache in Tecolot, local regular-file loading with strict bounds validation, and Kitty graphics forwarding across persistent local and remote SSH sessions.</li>
+              <li><strong>Kitty clipboard protocol (<code>OSC 5522</code> &amp; mode <code>5522</code>).</strong> Negotiates clipboard MIME types on paste instead of flattening everything to plain text. Every application read or write request triggers a native macOS permission sheet naming the program and MIME types, with optional per-session grants and single-use 30-second paste tokens bound to the clipboard snapshot.</li>
+              <li><strong>Kitty pointer shapes (<code>OSC 22</code>).</strong> Supports all 34 Kitty/W3C CSS cursor shapes (such as <code>pointer</code>, <code>text</code>, <code>grab</code>, <code>col-resize</code>, <code>zoom-in</code>) plus <code>none</code> and 22 legacy xterm/foot aliases, backed by a 16-entry stack per screen and native macOS cursors while keeping the pointer visible during local selection drags.</li>
+              <li><strong>Styled &amp; colored underlines.</strong> Supports single, double, curly (undercurl), dotted, and dashed underlines (<code>SGR 4:0</code>&ndash;<code>4:5</code>) with independent 256-color or 24-bit TrueColor underline colors (<code>SGR 58</code>/<code>59</code>), advertised via <code>Smulx</code> and <code>Setulc</code> for LSP diagnostics in Neovim, Helix, and other editors.</li>
             </ul>
+          </section>
+
+          <section class="feature-group" id="international">
+            <h2>International text &amp; input</h2>
+            <p>Built on Unicode 18 tables, CoreText glyph shaping, and native macOS text input so multilingual output, CJK input methods, and international keyboards work cleanly.</p>
+            <ul class="feature-list">
+              <li><strong>Unicode 18.0.0 width &amp; break tables.</strong> Character widths, East Asian wide/full-width handling, emoji variation sequences, and grapheme break properties are generated directly from Unicode 18.0.0 UCD data.</li>
+              <li><strong>Extended grapheme clusters (UAX #29).</strong> Always-on grapheme clustering (reporting DEC private mode <code>2027</code> as permanently set) handles combining marks, multi-codepoint emoji ZWJ sequences, skin-tone modifiers, regional-indicator flags, VS15/VS16 variation selectors, and Indic Conjunct Break (InCB) sequences.</li>
+              <li><strong>Native macOS IME &amp; dictation.</strong> Implements <code>NSTextInputClient</code> with a cursor-anchored inline marked-text overlay for CJK input methods, dead keys, press-and-hold accented letters, and macOS Dictation hypotheses.</li>
+              <li><strong>Split Option-as-Meta &amp; non-Latin layouts.</strong> Configure <strong>Both</strong>, <strong>Left only</strong>, <strong>Right only</strong>, or <strong>Neither</strong> Option key as Meta per profile so international layouts can keep one Option key (AltGr) for composing <code>@</code>, <code>{</code>, <code>}</code>, <code>\</code>, <code>~</code>, <code>&euro;</code>, and accents. On non-Latin layouts (Cyrillic, Arabic, Hebrew, Greek), Control shortcuts and Kitty base-layout keys resolve automatically via physical PC-101 positions while preserving Dvorak and other Latin layouts.</li>
+              <li><strong>CoreText shaping &amp; font cascade.</strong> Uses CoreText layout with ordered per-profile fallback fonts across all four styles (normal, bold, italic, bold italic), automatic macOS system font fallback for CJK, Arabic, Hebrew, Indic, and Emoji scripts, plus a built-in Nerd Font Symbols fallback.</li>
+              <li><strong>Vector box drawing, Powerline &amp; legacy sets.</strong> Renders box-drawing characters (<code>U+2500&ndash;U+257F</code>), block elements (<code>U+2580&ndash;U+259F</code>), and Powerline / Powerline-Extra separators (<code>U+E0B0&ndash;U+E0D7</code>) with cell-aligned geometry so borders and prompts join without subpixel seams, alongside strict streaming UTF-8 decoding and VT220 National Replacement Character Sets (NRCS).</li>
+            </ul>
+          </section>
+
+          <section class="feature-group" id="bidi">
+            <h2>Bidirectional text (BiDi)</h2>
+            <p>SwiftTerm implements the <a href="https://terminal-wg.pages.freedesktop.org/bidi/">FreeDesktop terminal-wg BiDi recommendation</a> for right-to-left and mixed-direction Arabic, Hebrew, and RTL text across both Metal and Core Graphics renderers.</p>
+            <ul class="feature-list">
+              <li><strong>Logical storage, visual rendering.</strong> The terminal buffer stays in logical order while each paragraph is reordered at render time using the Unicode Bidirectional Algorithm (UAX #9) over a 1:1 cell-to-position CoreText mapping. Copy, search, and programmatic reads preserve logical order while selection, cursor placement, and mouse hit-testing land on the visual cell you click.</li>
+              <li><strong>All six presentation modes.</strong> Supports implicit and explicit BiDi modes, fixed LTR or RTL direction, and per-paragraph autodetection. Defaults to implicit mode with autodetection and LTR fallback&mdash;honoring the first strong directional character as well as explicit <code>U+200E</code> (LRM) and <code>U+200F</code> (RLM) marks&mdash;so RTL works out of the box while pure LTR output stays pixel-identical and fast.</li>
+              <li><strong>Paragraph &amp; scrollback fidelity.</strong> Each paragraph (a line plus its soft-wrapped continuations) stores its own BiDi state, keeping scrollback accurate when modes change later. Paragraph layouts are cached per revision and forwarded intact over Tecolot&rsquo;s persistent local and remote SSH sessions.</li>
+              <li><strong>Arabic shaping &amp; lam-alef ligatures.</strong> Applies full Arabic contextual shaping (isolated, initial, medial, and final forms) and lam-alef ligatures while preserving fixed terminal cell alignment.</li>
+              <li><strong>Bracket &amp; box-drawing mirroring.</strong> Mirrors Unicode <code>Bidi_Mirrored</code> characters (parentheses, brackets, angle brackets) on RTL runs, and supports <code>DECSET 2500</code> to mirror horizontally asymmetric box-drawing characters so TUI frames stay coherent in RTL paragraphs.</li>
+              <li><strong>BiDi protocol sequences &amp; visual verification.</strong> Supports <code>BDSM</code>, <code>SCP</code>, <code>SPD</code>, <code>DECSET 2501</code> (autodetection), <code>DECSET 2500</code> (box mirroring), and <code>DECSET 1243</code> (swapping Left/Right arrow keys on RTL paragraphs), complete with <code>DECRQM</code> queries and <code>XTSAVE</code>/<code>XTRESTORE</code>. Verified against a WebKit reference using SwiftTerm&rsquo;s <code>BidiHarness</code> suite.</li>
+            </ul>
+
+            <h3>BiDi control sequences</h3>
+            <p class="feature-subnote">All sequences below are supported live and can be queried via <code>DECRQM</code> or saved/restored with <code>XTSAVE</code>/<code>XTRESTORE</code>.</p>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Sequence</th>
+                    <th>Name</th>
+                    <th>Behavior</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>CSI 8 h</code> / <code>CSI 8 l</code></td><td>BDSM</td><td>Switch between implicit mode (terminal reorders and shapes) and explicit mode (application supplies display order)</td></tr>
+                  <tr><td><code>CSI 0|1|2 SP k</code></td><td>SCP</td><td>Select paragraph base or fallback direction: default, left-to-right, or right-to-left (also accepts <code>SPD</code> <code>CSI 0|3 SP S</code>)</td></tr>
+                  <tr><td><code>CSI ? 2501 h/l</code></td><td>BiDi autodetect</td><td>Autodetect paragraph direction from the first strong character (or LRM/RLM mark)</td></tr>
+                  <tr><td><code>CSI ? 2500 h/l</code></td><td>Box mirroring</td><td>Mirror horizontally asymmetric box-drawing glyphs on right-to-left runs</td></tr>
+                  <tr><td><code>CSI ? 1243 h/l</code></td><td>Arrow swapping</td><td>Swap Left and Right arrow keys visually while the cursor is on an RTL paragraph</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="feature-group" id="emulation">
+            <h2>Standards &amp; terminal protocols</h2>
+            <p>Powered by SwiftTerm&rsquo;s thread-safe, fuzzed VT525/Xterm engine&mdash;continuously validated against 474 passing <code>esctest2</code> conformance tests and <code>vttest</code>.</p>
+            <ul class="feature-list">
+              <li><strong>VT100 / VT220 / VT420 / VT525 &amp; Xterm.</strong> Normal and alternate screen buffers (<code>47</code>/<code>1047</code>/<code>1049</code>), vertical scroll regions (<code>DECSTBM</code>), left/right horizontal margins (<code>DECLRMM</code> mode <code>69</code> / <code>DECSLRM</code>), tab stops, double-width/double-height lines (<code>DECDWL</code>/<code>DECDHL</code>), character protection (<code>DECSCA</code>), rectangular area operations (<code>DECCRA</code>, <code>DECFRA</code>, <code>DECERA</code>, <code>DECSERA</code>, <code>DECCARA</code>, <code>DECRARA</code>), and opt-in screen checksums (<code>DECRQCRA</code>).</li>
+              <li><strong>Capability discovery &amp; interrogation.</strong> Ships a compiled terminfo entry (<code>swifterm-terminfo</code> / <code>xterm-256color</code>) and answers <code>DA1</code>/<code>DA2</code> (VT525), <code>XTVERSION</code> (<code>CSI &gt; q</code>), <code>XTGETTCAP</code> (<code>DCS + q</code>), <code>DECRQSS</code> (<code>DCS $ q</code>), <code>DECRQM</code> mode queries, <code>TERM_FEATURES</code>, and iTerm2 <code>OSC 1337;Capabilities</code>.</li>
+              <li><strong>Modern DEC private modes.</strong> Supports bracketed paste (<code>2004</code>), synchronized output with watchdog (<code>2026</code>), Unicode grapheme clustering (<code>2027</code>), color-scheme queries (<code>2031</code> / <code>CSI ? 996 n</code>), visibility reports (<code>2033</code> / <code>CSI ? 998 n</code>), in-band resize reports with cell and pixel geometry (<code>2048</code>), Kitty paste events (<code>5522</code>), focus events (<code>1004</code>), and alternate scroll (<code>1007</code>).</li>
+              <li><strong>Color &amp; text attributes.</strong> 16 ANSI, 256-color (with configurable palette strategy), and 24-bit TrueColor in both semicolon (<code>38;2;R;G;B</code>) and ISO 8613-6 colon (<code>38:2::R:G:B</code>) forms; dynamic palette query/set/reset (<code>OSC 4</code>, <code>10</code>&ndash;<code>12</code>, <code>104</code>, <code>110</code>&ndash;<code>112</code>); bold (optional bright ANSI), faint/dim, italic, strikethrough, blink, inverse, invisible, and extended colored underlines.</li>
+              <li><strong>Mouse tracking &amp; encodings.</strong> Supports X10 (<code>9</code>), VT200 (<code>1000</code>), button-event (<code>1002</code>), and any-event (<code>1003</code>) tracking across X10, UTF-8 (<code>1005</code>), SGR (<code>1006</code>), URxvt (<code>1015</code>), and <strong>SGR-Pixels (<code>1016</code>)</strong> encodings, plus a quick mouse-reporting toggle (<kbd>&#8984;R</kbd>) for local text selection.</li>
+              <li><strong>Inline graphics &amp; ecosystem OSCs.</strong> Displays Sixel (<code>DCS q</code>), iTerm2 (<code>OSC 1337</code>), and Kitty (<code>APC G</code>) graphics; <code>OSC 8</code> hyperlinks (configurable per profile) plus URL detection; <code>OSC 7</code> working directory (<code>file://</code> and <code>kitty-shell-cwd://</code>); <code>OSC 52</code> &amp; <code>OSC 5522</code> clipboard; <code>OSC 133</code> semantic prompts; <code>OSC 9;4</code> progress; <code>OSC 9</code>/<code>777</code> notifications; <code>OSC 7501</code> Program Status Protocol (rev 0.2); <code>OSC 7577</code> program resume; and automatic shell integration for Zsh, Fish, Nushell, Elvish, and Bash.</li>
+            </ul>
+
+            <h3>Supported standards at a glance</h3>
+            <p class="feature-subnote">Key escape-sequence families implemented across SwiftTerm and Tecolot.</p>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Area</th>
+                    <th>Standards &amp; sequences</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>Core VT &amp; Xterm</strong></td><td>VT100 / VT220 / VT420 / VT525, <code>DECSTBM</code>, <code>DECLRMM</code> / <code>DECSLRM</code>, <code>DECDWL</code> / <code>DECDHL</code>, <code>DECCRA</code> / <code>DECFRA</code> / <code>DECERA</code> / <code>DECRQCRA</code>, <code>DECRQM</code>, <code>DECRQSS</code>, <code>XTGETTCAP</code>, <code>XTVERSION</code></td></tr>
+                  <tr><td><strong>Kitty ecosystem</strong></td><td>Keyboard protocol (<code>CSI &gt;/&lt;/=/? u</code>), Graphics (<code>APC G</code> + <code>U+10EEEE</code> placeholders), Clipboard (<code>OSC 5522</code> + mode <code>5522</code>), Pointer shapes (<code>OSC 22</code>), Underlines (<code>SGR 4:x</code>, <code>58</code>/<code>59</code>)</td></tr>
+                  <tr><td><strong>Unicode &amp; BiDi</strong></td><td>Unicode 18.0.0 widths &amp; UAX #29 grapheme clusters (mode <code>2027</code>), UAX #9 + terminal-wg BiDi (<code>BDSM</code>, <code>SCP</code>, <code>SPD</code>, modes <code>2500</code> / <code>2501</code> / <code>1243</code>), VT220 NRCS</td></tr>
+                  <tr><td><strong>Modern DEC modes</strong></td><td>Bracketed paste (<code>2004</code>), Synchronized output (<code>2026</code>), Grapheme clustering (<code>2027</code>), Color-scheme reports (<code>2031</code>), Visibility reports (<code>2033</code>), In-band pixel resize (<code>2048</code>), Alternate scroll (<code>1007</code>)</td></tr>
+                  <tr><td><strong>Graphics &amp; color</strong></td><td>DEC Sixel (<code>DCS q</code>), iTerm2 inline images (<code>OSC 1337</code>), Kitty graphics (<code>APC G</code>), 24-bit TrueColor (ISO 8613-6 <code>:</code> &amp; <code>;</code>), dynamic colors (<code>OSC 4</code>/<code>10</code>&ndash;<code>12</code>/<code>104</code>/<code>110</code>&ndash;<code>112</code>)</td></tr>
+                  <tr><td><strong>Shell &amp; desktop</strong></td><td><code>OSC 7</code> CWD, <code>OSC 8</code> hyperlinks, <code>OSC 9;4</code> progress, <code>OSC 9</code>/<code>777</code> notifications, <code>OSC 52</code> clipboard, <code>OSC 133</code> semantic prompts, <code>OSC 7501</code> program status, <code>OSC 7577</code> program resume, <code>TERM_FEATURES</code></td></tr>
+                </tbody>
+              </table>
+            </div>
           </section>
 
           <section class="feature-group" id="performance">
@@ -184,8 +268,8 @@
               <li><strong>Stable &amp; Preview updates.</strong> Signed and notarized releases with Sparkle auto-updates, plus a side-by-side <code>Tecolot Preview.app</code> channel.</li>
             </ul>
 
-            <h3 style="margin-top:28px;margin-bottom:12px;font-size:16.5px;">vtebench throughput table (2026-11-18)</h3>
-            <p style="margin:0 0 14px;font-size:14px;color:var(--text-muted);">Mac Studio (M3 Ultra), macOS 27.2.1, 100&times;37 cells, SF Mono 13 pt, median of three 3-second runs. Mean time per &ge;1 MiB sample in milliseconds; lower is better. SwiftTerm column is Release MacTerminal (same engine and Metal renderer as Tecolot) vs. Ghostty 1.4.1 tip.</p>
+            <h3>vtebench throughput table (2026-11-18)</h3>
+            <p class="feature-subnote">Mac Studio (M3 Ultra), macOS 27.2.1, 100&times;37 cells, SF Mono 13 pt, median of three 3-second runs. Mean time per &ge;1 MiB sample in milliseconds; lower is better. SwiftTerm column is Release MacTerminal (same engine and Metal renderer as Tecolot) vs. Ghostty 1.4.1 tip.</p>
             <div class="table-wrap">
               <table>
                 <thead>
