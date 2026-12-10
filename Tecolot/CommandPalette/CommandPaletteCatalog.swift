@@ -1397,6 +1397,16 @@ final class CommandPaletteCatalog {
         }
 
         rows.append(PaletteRow(
+            id: "cmd.app.help",
+            section: "App",
+            style: .standard(title: "Tecolot Help", accessory: .none),
+            keywords: ["documentation", "docs", "manual", "guide", "help"]
+        ) {
+            HelpPresentation.open?()
+            return .dismiss(restoreFocus: false)
+        })
+
+        rows.append(PaletteRow(
             id: "cmd.app.about",
             section: "App",
             style: .standard(title: "About \(ReleaseChannel.current.appDisplayName)", accessory: .none),

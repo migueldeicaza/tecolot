@@ -856,6 +856,14 @@ kbd {
   background: var(--surface);
 }
 
+.docs-shortcuts-table {
+  margin: 18px 0 24px;
+}
+
+.prose p.docs-build-alternative {
+  margin-top: 16px;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;

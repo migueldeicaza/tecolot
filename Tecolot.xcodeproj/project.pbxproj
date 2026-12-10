@@ -14,6 +14,7 @@
 		4A6A1F111234567800000021 /* NerdFontResources in Resources */ = {isa = PBXBuildFile; fileRef = 4A6A1F111234567800000020 /* NerdFontResources */; };
 		4A6A1F111234567800000022 /* NerdFontResources in Resources */ = {isa = PBXBuildFile; fileRef = 4A6A1F111234567800000020 /* NerdFontResources */; };
 		4A6A1F111234567800000032 /* terminfo in Resources */ = {isa = PBXBuildFile; fileRef = 4A6A1F111234567800000031 /* terminfo */; };
+		4A6A1F111234567800000040 /* help in Resources */ = {isa = PBXBuildFile; fileRef = 4A6A1F111234567800000041 /* help */; };
 		5A81CE0000000001AAAA0001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 5A81CE0000000001AAAA0002 /* Sparkle */; };
 		7EC05E550000000000000007 /* TecolotSessionClient in Frameworks */ = {isa = PBXBuildFile; productRef = 7EC05E550000000000000003 /* TecolotSessionClient */; };
 		7EC05E550000000000000008 /* TecolotSessionDirectory in Frameworks */ = {isa = PBXBuildFile; productRef = 7EC05E550000000000000004 /* TecolotSessionDirectory */; };
@@ -64,6 +65,7 @@
 		4A6A1F111234567800000007 /* Fixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Fixtures; path = TecolotTests/Fixtures; sourceTree = SOURCE_ROOT; };
 		4A6A1F111234567800000020 /* NerdFontResources */ = {isa = PBXFileReference; lastKnownFileType = folder; name = NerdFontResources; path = Tecolot/NerdFont/NerdFontResources; sourceTree = SOURCE_ROOT; };
 		4A6A1F111234567800000031 /* terminfo */ = {isa = PBXFileReference; lastKnownFileType = folder; path = terminfo; sourceTree = DERIVED_FILE_DIR; };
+		4A6A1F111234567800000041 /* help */ = {isa = PBXFileReference; lastKnownFileType = folder; path = help; sourceTree = DERIVED_FILE_DIR; };
 		7EC05E55000000000000000E /* tecolot-sessiond */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "tecolot-sessiond"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -142,6 +144,7 @@
 				4A6A1F111234567800000004 /* shell-integration */,
 				4A6A1F111234567800000020 /* NerdFontResources */,
 				4A6A1F111234567800000031 /* terminfo */,
+				4A6A1F111234567800000041 /* help */,
 				4A6A1F111234567800000007 /* Fixtures */,
 			);
 			name = "Recovered References";
@@ -186,6 +189,7 @@
 				497C9E132E426320008DBCC0 /* Sources */,
 				497C9E142E426320008DBCC0 /* Frameworks */,
 				4A6A1F111234567800000030 /* Compile SwiftTerm terminfo */,
+				4A6A1F111234567800000042 /* Package Help Documentation */,
 				497C9E152E426320008DBCC0 /* Resources */,
 				7EC05E550000000000000017 /* Embed Session Helper */,
 			);
@@ -305,6 +309,7 @@
 				4A6A1F111234567800000002 /* shell-integration in Resources */,
 				4A6A1F111234567800000021 /* NerdFontResources in Resources */,
 				4A6A1F111234567800000032 /* terminfo in Resources */,
+				4A6A1F111234567800000040 /* help in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -344,6 +349,33 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "set -eu\n\n# Xcode lays SourcePackages out differently for `build` and `archive`, so both\n# candidates are declared as inputs of this phase and we use whichever exists.\n# Reading an undeclared path would be denied by the user script sandbox.\nsource_file=\"\"\nfor candidate in \"${SCRIPT_INPUT_FILE_0}\" \"${SCRIPT_INPUT_FILE_1}\"; do\n    if [ -f \"${candidate}\" ]; then\n        source_file=\"${candidate}\"\n        break\n    fi\ndone\n\noutput_directory=\"${DERIVED_FILE_DIR}/terminfo\"\n# macOS tic uses hexadecimal directory names.\ncompiled_entry=\"${output_directory}/73/swifterm-terminfo\"\nxterm_entry=\"${output_directory}/78/xterm-256color\"\n\nif [ -z \"${source_file}\" ]; then\n    echo \"error: SwiftTerm terminfo source not found. Looked in:\" >&2\n    echo \"error:   ${SCRIPT_INPUT_FILE_0}\" >&2\n    echo \"error:   ${SCRIPT_INPUT_FILE_1}\" >&2\n    exit 1\nfi\n\n/usr/bin/tic -x -o \"${output_directory}\" \"${source_file}\"\n/usr/bin/sed 's/^swifterm-terminfo,/xterm-256color,/' \"${source_file}\" | \\\n    /usr/bin/tic -x -o \"${output_directory}\" /dev/stdin\n\nif [ ! -f \"${compiled_entry}\" ]; then\n    echo \"error: tic did not create ${compiled_entry}\" >&2\n    exit 1\nfi\n\nif [ ! -f \"${xterm_entry}\" ]; then\n    echo \"error: tic did not create ${xterm_entry}\" >&2\n    exit 1\nfi\n";
+		};
+		4A6A1F111234567800000042 /* Package Help Documentation */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/website/public/docs/index.html",
+				"$(SRCROOT)/website/public/style.css",
+				"$(SRCROOT)/website/public/assets/owl-64.png",
+			);
+			name = "Package Help Documentation";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/help",
+				"$(DERIVED_FILE_DIR)/help/docs",
+				"$(DERIVED_FILE_DIR)/help/docs/index.html",
+				"$(DERIVED_FILE_DIR)/help/style.css",
+				"$(DERIVED_FILE_DIR)/help/assets",
+				"$(DERIVED_FILE_DIR)/help/assets/owl-64.png",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\n\n# Packs the canonical website documentation into the app bundle resources\n# without modifying the source tree. Every read and write stays inside the\n# declared input/output paths, so the user script sandbox allows them.\n# The layout mirrors website/public so the docs page's relative references\n# (../style.css, ../assets/…) keep working inside the bundle.\nhelp_dir=\"${SCRIPT_OUTPUT_FILE_0}\"\nrm -rf \"${help_dir}\"\nmkdir -p \"${help_dir}/docs\" \"${help_dir}/assets\"\ncp \"${SCRIPT_INPUT_FILE_0}\" \"${help_dir}/docs/\"\ncp \"${SCRIPT_INPUT_FILE_1}\" \"${help_dir}/\"\ncp \"${SCRIPT_INPUT_FILE_2}\" \"${help_dir}/assets/\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
