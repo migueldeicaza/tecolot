@@ -137,31 +137,22 @@ struct RemoteDestinationPickerTests {
         #expect(!model.showsInvalidText)
     }
 
-    @Test func arrowKeysAndAMovingPointerMoveTheSelection() {
+    @Test func arrowKeysAndSelectMoveTheSelection() {
         let model = model()
-        // A row under a pointer at rest does not take the selection when
-        // the panel opens.
-        model.hover(2)
         #expect(model.chosen == "miguel@studio")
+        let initialReveals = model.revealCount
         model.moveSelection(2)
         #expect(model.chosen == "prod")
+        #expect(model.revealCount > initialReveals)
         model.moveSelection(10)
         #expect(model.chosen == "staging-build")
-        // Nor when the keyboard scrolls a row under it.
-        model.hover(0)
-        #expect(model.chosen == "staging-build")
         let reveals = model.revealCount
-        model.pointerMoved()
-        model.hover(1)
+        model.select(1)
         #expect(model.chosen == "build-host")
-        // The pointer does not scroll the list.
+        // Selecting a clicked row does not scroll the list.
         #expect(model.revealCount == reveals)
-        // Nor when the text changes the rows.
-        model.pointerMoved()
         model.text = "b"
-        model.hover(1)
         #expect(model.selection == 0)
-        model.moveSelection(1)
         #expect(model.revealCount > reveals)
     }
 
@@ -204,8 +195,47 @@ struct RemoteDestinationPickerTests {
         model.forget(model.entries[0])
         #expect(removed == ["miguel@studio"])
         #expect(model.entries.map(\.destination) == ["build-host", "prod", "staging-build"])
+        #expect(model.chosen == "build-host")
         model.forget(model.entries[1])
         #expect(removed == ["miguel@studio"])
+    }
+
+    @Test func forgetPreservesSelectionWhenRemovingAnotherRow() {
+        let model = model()
+        // Entries: miguel@studio (recent), build-host (recent), prod (alias), staging-build (alias)
+        model.moveSelection(1)
+        #expect(model.chosen == "build-host")
+        // Removing an unselected row above the selection keeps the selected host.
+        model.forget(model.entries[0])
+        #expect(model.chosen == "build-host")
+        #expect(model.selection == 0)
+
+        // Removing a recent that reappears as an alias also preserves a different selection.
+        let modelWithAlias = self.model()
+        modelWithAlias.moveSelection(2)
+        #expect(modelWithAlias.chosen == "prod")
+        modelWithAlias.forget(modelWithAlias.entries[1])
+        #expect(modelWithAlias.chosen == "prod")
+        #expect(modelWithAlias.selection == 1)
+    }
+
+    @Test func forgetClampsSelectionWhenRemovingTheSelectedRow() {
+        // Removing the selected recent host at the end clamps to the new last index.
+        let lastSelected = RemoteDestinationPickerModel(recents: ["alpha", "beta"], aliases: [])
+        lastSelected.moveSelection(1)
+        #expect(lastSelected.chosen == "beta")
+        lastSelected.forget(lastSelected.entries[1])
+        #expect(lastSelected.chosen == "alpha")
+        #expect(lastSelected.selection == 0)
+
+        // Removing the selected recent host that also exists as an alias clamps to the same index
+        // instead of jumping down to the alias section.
+        let model = model()
+        model.moveSelection(1)
+        #expect(model.chosen == "build-host")
+        model.forget(model.entries[1])
+        #expect(model.chosen == "prod")
+        #expect(model.selection == 1)
     }
 
     private func key(_ code: UInt16, in window: NSWindow) throws -> NSEvent {
