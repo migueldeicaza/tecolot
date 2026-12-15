@@ -40,12 +40,12 @@ enum SettingID: String, CaseIterable, Hashable {
     case tabsSectionLayout
     case tabsStyle
     case tabsFillAvailableSpace
-    case tabsShowIcons
     case tabsCommandDigits
+    case tabsAnimationStyle
     case tabsSectionLook
+    case tabsShowIcons
     case tabsIconColor
     case tabsGeneratedTitles
-    case tabsAnimationStyle
     case tabsSectionSidebar
     case tabsSidebarTextSize
     case tabsSidebarPreserveWidth
@@ -472,7 +472,7 @@ extension SettingID {
             return pageEntry(self, .tabs, "Choose where tabs go, how they look, and how the tab sidebar works.",
                         keywords: ["tab bar", "sidebar"])
         case .tabsSectionLayout:
-            return sectionEntry(self, .tabs, "Layout", "Choose where tabs go and what they show.",
+            return sectionEntry(self, .tabs, "Layout", "Choose where tabs go, shortcuts and animation.",
                            keywords: ["tab bar", "position"])
         case .tabsStyle:
             return settingEntry(self, .tabs, in: .tabsSectionLayout, "Tab style",
@@ -484,17 +484,21 @@ extension SettingID {
                            keywords: ["tab width", "wide tabs", "stretch", "expand"],
                            note: "Shown when tabs are above the terminal.",
                            revealedBy: .tabsStyle)
-        case .tabsShowIcons:
-            return settingEntry(self, .tabs, in: .tabsSectionLayout, "Show tab icons",
-                           "Choose how many program icons each tab shows.",
-                           keywords: ["program icons", "glyphs", "hide icons", "icon count"])
         case .tabsCommandDigits:
             return settingEntry(self, .tabs, in: .tabsSectionLayout, "Use Command-1 through Command-9 to select tabs",
                            "Switch to a tab by its position with Command and a number.",
                            keywords: ["shortcut", "keyboard", "cmd", "switch tabs", "number keys", "hotkey"])
+        case .tabsAnimationStyle:
+            return settingEntry(self, .tabs, in: .tabsSectionLayout, "Animation style",
+                           "Make tab animations natural or snappy, or turn them off.",
+                           keywords: ["motion", "turn off animations", "disable animation", "speed"])
         case .tabsSectionLook:
-            return sectionEntry(self, .tabs, "Look", "Choose tab colors, titles and animation.",
+            return sectionEntry(self, .tabs, "Look", "Choose tab icons, colors and titles.",
                            keywords: ["appearance"])
+        case .tabsShowIcons:
+            return settingEntry(self, .tabs, in: .tabsSectionLook, "Show tab icons",
+                           "Choose how many program icons each tab shows.",
+                           keywords: ["program icons", "glyphs", "hide icons", "icon count"])
         case .tabsIconColor:
             return settingEntry(self, .tabs, in: .tabsSectionLook, "Use color for tab icons",
                            "Color tab icons always, only for active tabs or panes, or never.",
@@ -503,10 +507,6 @@ extension SettingID {
             return settingEntry(self, .tabs, in: .tabsSectionLook, TabStripPreferences.TitleSource.settingTitle,
                            Self.titleSourceSummary,
                            keywords: Self.titleSourceKeywords + ["tab name", "rename", "prefer generated tab titles"])
-        case .tabsAnimationStyle:
-            return settingEntry(self, .tabs, in: .tabsSectionLook, "Animation style",
-                           "Make tab animations natural or snappy, or turn them off.",
-                           keywords: ["motion", "turn off animations", "disable animation", "speed"])
         case .tabsSectionSidebar:
             return sectionEntry(self, .tabs, "Sidebar", "Set the text size, width and gesture of the tab sidebar.",
                            keywords: ["vertical tabs", "side tabs"],

@@ -42,14 +42,39 @@ enum TerminalTabIconStack {
         }.map {
             $0.panePresentation.program
         }
-        let entries = programs.map {
+        return image(
+            programs: programs,
+            preferences: preferences,
+            selected: selected,
+            appearance: appearance,
+            scale: scale,
+            showsProgress: showsProgress,
+            vertical: vertical
+        )
+    }
+
+    static func image(
+        programs: [ProgramMatch?],
+        preferences: TabStripPreferences = TabStripPreferences(),
+        selected: Bool = true,
+        appearance: NSAppearance? = nil,
+        scale: CGFloat = 2,
+        showsProgress: Bool = false,
+        vertical: Bool = false
+    ) -> NSImage {
+        let limit = vertical ? min(3, preferences.iconCount) : preferences.iconCount
+        let visiblePrograms = Array(programs.prefix(max(0, min(5, limit))))
+        guard !visiblePrograms.isEmpty else {
+            return NSImage(size: .zero)
+        }
+        let entries = visiblePrograms.map {
             ProgramGlyphCatalog.entry(for: $0)
         }
         let dark = appearance?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let colored = entries.indices.map {
             preferences.colorsTile(selected: selected, index: $0)
         }
-        let identities = programs.map { program -> String in
+        let identities = visiblePrograms.map { program -> String in
             let id = program?.id ?? ProgramGlyphCatalog.terminal.id
             let bundlePath = TerminalAppIconResolver.shared.enclosingAppBundlePath(for: program?.localPath) ?? ""
             return bundlePath.isEmpty ? id : "\(id):\(bundlePath)"
@@ -60,7 +85,7 @@ enum TerminalTabIconStack {
         if let image = cache.object(forKey: key) {
             return image
         }
-        let resolvedGlyphs: [TerminalAppIconResolver.TabGlyph] = programs.map { program in
+        let resolvedGlyphs: [TerminalAppIconResolver.TabGlyph] = visiblePrograms.map { program in
             TerminalAppIconResolver.shared.resolvedTabIcon(for: program)
         }
         let size = NSSize(

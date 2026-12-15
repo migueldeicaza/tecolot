@@ -45,9 +45,13 @@ struct SidebarPreferences: Equatable {
         width = Self.clampWidth(defaults.object(forKey: SidebarPreferences.widthKey) == nil ? Self.widthDefault : defaults.double(forKey: SidebarPreferences.widthKey))
         let size = defaults.double(forKey: SidebarPreferences.textSizeKey)
         let systemSize = defaults.integer(forKey: Self.systemSizeKey)
-        textSize = size > 0 ? size : (systemSize == 1 ? 11 : systemSize == 3 ? 15 : 13)
+        textSize = Self.resolvedTextSize(stored: size, systemSize: systemSize)
         preserveWidth = defaults.object(forKey: SidebarPreferences.preserveWidthKey) as? Bool ?? Self.preserveWidthDefault
         gesture = defaults.string(forKey: SidebarPreferences.gestureKey) ?? Self.gestureDefault
+    }
+
+    static func resolvedTextSize(stored: Double, systemSize: Int) -> CGFloat {
+        stored > 0 ? CGFloat(stored) : (systemSize == 1 ? 11 : systemSize == 3 ? 15 : 13)
     }
 
     static func clampWidth(_ width: CGFloat) -> CGFloat {
