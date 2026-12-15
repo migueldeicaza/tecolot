@@ -10,19 +10,25 @@ struct TabsSettingsView: View {
     @AppStorage(TabStripPreferences.trackRunningProgramsKey) private var trackRunningPrograms = TabStripPreferences.trackRunningProgramsDefault
     @AppStorage(TabSelectionCommands.useCommandDigitsForTabsKey) private var useCommandDigitsForTabs = TabSelectionCommands.useCommandDigitsForTabsDefault
     @AppStorage(SidebarPreferences.textSizeKey) private var sidebarTextSize = SidebarPreferences.textSizeDefault
+    @AppStorage(SidebarPreferences.systemSizeKey) private var systemSidebarSize = 0
     @AppStorage(SidebarPreferences.preserveWidthKey) private var preserveWidth = SidebarPreferences.preserveWidthDefault
     @AppStorage(SidebarPreferences.gestureKey) private var sidebarGesture = SidebarPreferences.gestureDefault
     @AppStorage(TabStripPreferences.colorModeKey) private var color = TabStripPreferences.colorModeDefault.rawValue
     @AppStorage(TabStripPreferences.animationStyleKey) private var animation = TabStripPreferences.animationStyleDefault
+    @AppStorage(TabStripPreferences.preferGeneratedTitlesKey) private var preferGeneratedTitles = TabStripPreferences.preferGeneratedTitlesDefault
 
-    private var style: Binding<String> {
+    private var currentStyle: SidebarPreferences.Style {
+        tabStyle == "vertical" ? (sidebarPosition == "right" ? .right : .left) : .above
+    }
+
+    private var style: Binding<SidebarPreferences.Style> {
         Binding(get: {
-            tabStyle == "horizontal" ? "above" : sidebarPosition
+            currentStyle
         }, set: { value in
-            if value != "above" {
-                sidebarPosition = value
+            if value != .above {
+                sidebarPosition = value.rawValue
             }
-            tabStyle = value == "above" ? "horizontal" : "vertical"
+            tabStyle = value == .above ? "horizontal" : "vertical"
         })
     }
 
@@ -38,19 +44,45 @@ struct TabsSettingsView: View {
         })
     }
 
+    private var effectivePreviewIconCount: Int {
+        trackRunningPrograms ? Self.displayedIconCount(stored: icons, tabsOnSide: tabStyle == "vertical") : 0
+    }
+
+    private var previewColorMode: TabStripPreferences.ColorMode {
+        TabStripPreferences.ColorMode(rawValue: color) ?? TabStripPreferences.colorModeDefault
+    }
+
+    private var resolvedSidebarTextSize: CGFloat {
+        SidebarPreferences.resolvedTextSize(stored: sidebarTextSize, systemSize: systemSidebarSize)
+    }
+
     var body: some View {
         Form {
             Section(SettingID.tabsSectionLayout.title) {
-                Picker(SettingID.tabsStyle.title, selection: style) {
-                    Text("Above").tag("above")
-                    Text("Left side").tag("left")
-                    Text("Right side").tag("right")
-                }
-                .settingsAnchor(.tabsStyle)
+                TabStyleSegmentedControl(selection: style)
+                    .settingsAnchor(.tabsStyle)
                 if tabStyle == "horizontal" {
                     Toggle(SettingID.tabsFillAvailableSpace.title, isOn: $fill)
                         .settingsAnchor(.tabsFillAvailableSpace)
                 }
+                Toggle(SettingID.tabsCommandDigits.title, isOn: $useCommandDigitsForTabs)
+                    .settingsAnchor(.tabsCommandDigits)
+                Picker(SettingID.tabsAnimationStyle.title, selection: $animation) {
+                    Text("Natural").tag("natural")
+                    Text("Snappy").tag("snappy")
+                    Text("Off").tag("off")
+                }
+                .settingsAnchor(.tabsAnimationStyle)
+            }
+            Section(SettingID.tabsSectionLook.title) {
+                TabLookPreview(
+                    tabStyle: currentStyle,
+                    iconCount: effectivePreviewIconCount,
+                    colorMode: previewColorMode,
+                    preferGeneratedTitles: preferGeneratedTitles,
+                    sidebarTextSize: resolvedSidebarTextSize
+                )
+                .settingsAnchor(.tabsShowIcons)
                 Picker(SettingID.tabsShowIcons.title, selection: iconSelection) {
                     Text("None").tag(0)
                     ForEach(1...(tabStyle == "vertical" ? 3 : 5), id: \.self) {
@@ -64,10 +96,6 @@ struct TabsSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Toggle(SettingID.tabsCommandDigits.title, isOn: $useCommandDigitsForTabs)
-                    .settingsAnchor(.tabsCommandDigits)
-            }
-            Section(SettingID.tabsSectionLook.title) {
                 Picker(SettingID.tabsIconColor.title, selection: $color) {
                     Text("Always").tag("always")
                     Text("Active tabs").tag("activeTabs")
@@ -76,12 +104,6 @@ struct TabsSettingsView: View {
                 }
                 .settingsAnchor(.tabsIconColor)
                 TitleSourcePicker(setting: .tabsGeneratedTitles)
-                Picker(SettingID.tabsAnimationStyle.title, selection: $animation) {
-                    Text("Natural").tag("natural")
-                    Text("Snappy").tag("snappy")
-                    Text("Off").tag("off")
-                }
-                .settingsAnchor(.tabsAnimationStyle)
             }
             if tabStyle == "vertical" {
                 Section(SettingID.tabsSectionSidebar.title) {
@@ -106,5 +128,11 @@ struct TabsSettingsView: View {
         .formStyle(.grouped)
         .navigationTitle("Tabs")
     }
+}
+
+#Preview("Tabs") {
+    TabsSettingsView()
+        .defaultAppStorage(SettingsPreviewData.defaults)
+        .frame(width: 650, height: 650)
 }
 

@@ -128,6 +128,20 @@ nonisolated struct TabStripPreferences: Equatable {
     var animationStyle: String
     var preferGeneratedTitles: Bool
 
+    init(
+        iconCount: Int = Self.iconCountDefault,
+        colorMode: ColorMode = Self.colorModeDefault,
+        fill: Bool = Self.fillDefault,
+        animationStyle: String = Self.animationStyleDefault,
+        preferGeneratedTitles: Bool = Self.preferGeneratedTitlesDefault
+    ) {
+        self.iconCount = iconCount
+        self.colorMode = colorMode
+        self.fill = fill
+        self.animationStyle = animationStyle
+        self.preferGeneratedTitles = preferGeneratedTitles
+    }
+
     init(defaults: UserDefaults = .standard) {
         iconCount = Self.effectiveIconCount(defaults)
         colorMode = defaults.string(forKey: Self.colorModeKey).flatMap(ColorMode.init(rawValue:)) ?? Self.colorModeDefault

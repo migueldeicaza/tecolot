@@ -1,4 +1,5 @@
 import AppKit
+import TecolotProcessInfo
 import Testing
 @testable import Tecolot
 
@@ -169,6 +170,62 @@ struct TabIconStackTests {
         #expect(TabStripPreferences.inspectsProcesses(tracking: true, paneCards: true, iconCount: 0))
         #expect(!TabStripPreferences.inspectsProcesses(tracking: true, paneCards: false, iconCount: 0))
         #expect(!TabStripPreferences.inspectsProcesses(tracking: false, paneCards: true, iconCount: 3))
+    }
+
+    @MainActor
+    @Test func iconStackDirectProgramRenderingFollowsCountOrientationAndColorMode() {
+        let programs: [ProgramMatch?] = [
+            ProgramMatch(id: "nvim", display: "Neovim", label: "Neovim", source: .name),
+            ProgramMatch(id: "git", display: "Git", label: "Git", source: .name),
+            ProgramMatch(id: "python", display: "Python", label: "Python", source: .name),
+            ProgramMatch(id: "bun", display: "Bun", label: "Bun", source: .name),
+            nil,
+        ]
+        let none = TerminalTabIconStack.image(
+            programs: programs,
+            preferences: TabStripPreferences(iconCount: 0, colorMode: .always),
+            selected: true,
+            vertical: false
+        )
+        #expect(none.size == .zero)
+
+        let horizontalFive = TerminalTabIconStack.image(
+            programs: programs,
+            preferences: TabStripPreferences(iconCount: 5, colorMode: .always),
+            selected: true,
+            vertical: false
+        )
+        #expect(horizontalFive.size == NSSize(width: 48, height: 24))
+
+        let verticalClamped = TerminalTabIconStack.image(
+            programs: programs,
+            preferences: TabStripPreferences(iconCount: 5, colorMode: .always),
+            selected: true,
+            vertical: true
+        )
+        #expect(verticalClamped.size == NSSize(width: 24, height: 24))
+
+        let activePanes = TerminalTabIconStack.image(
+            programs: programs,
+            preferences: TabStripPreferences(iconCount: 3, colorMode: .activePanes),
+            selected: true,
+            vertical: false
+        )
+        let allColored = TerminalTabIconStack.image(
+            programs: programs,
+            preferences: TabStripPreferences(iconCount: 3, colorMode: .always),
+            selected: true,
+            vertical: false
+        )
+        let monochrome = TerminalTabIconStack.image(
+            programs: programs,
+            preferences: TabStripPreferences(iconCount: 3, colorMode: .never),
+            selected: true,
+            vertical: false
+        )
+        #expect(activePanes.tiffRepresentation != allColored.tiffRepresentation)
+        #expect(activePanes.tiffRepresentation != monochrome.tiffRepresentation)
+        #expect(allColored.tiffRepresentation != monochrome.tiffRepresentation)
     }
 }
 
