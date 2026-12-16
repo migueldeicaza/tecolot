@@ -6,6 +6,7 @@ import Observation
 @MainActor
 final class TerminalTabGroup: Identifiable {
     let id: UUID
+    let isQuickTerminal: Bool
     var name: String
     var isNameCustom: Bool
     var tabs: [TerminalTab] {
@@ -24,8 +25,15 @@ final class TerminalTabGroup: Identifiable {
     var isCollapsed = false
     var lastShownAt: Date?
 
-    init(id: UUID = UUID(), name: String, isNameCustom: Bool = false, tabs: [TerminalTab]) {
+    init(
+        id: UUID = UUID(),
+        name: String,
+        isNameCustom: Bool = false,
+        isQuickTerminal: Bool = false,
+        tabs: [TerminalTab]
+    ) {
         self.id = id
+        self.isQuickTerminal = isQuickTerminal
         self.name = name
         self.isNameCustom = isNameCustom
         self.tabs = tabs

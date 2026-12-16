@@ -271,7 +271,7 @@ final class HorizontalTabBarView: NSView {
 
     /// Reduces unseen activity across all live groups for the trailing Activity button.
     private func updateActivityBadge() {
-        let statuses = (activityManager?.groups ?? []).flatMap(\.tabs).map(\.status)
+        let statuses = (activityManager?.activityGroups ?? []).flatMap(\.tabs).map(\.status)
         let status = statuses.filter(\.unseen).max {
             ($0.badge?.rawValue ?? -1) < ($1.badge?.rawValue ?? -1)
         } ?? .none

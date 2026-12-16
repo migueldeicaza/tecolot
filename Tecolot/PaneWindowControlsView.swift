@@ -73,12 +73,12 @@ final class PaneWindowControlsView: NSView {
         theme.configure(controller: pane)
         zoom.isHidden = pane?.workspace?.zoomedControllerID == nil
         trailingWidth = (controller?.sidebarPreferences.style == .right ? 38 : 0) + (zoom.isHidden ? 90 : 120)
-        let status = controller?.manager.groups.flatMap(\.tabs).map(\.status).filter(\.unseen).max {
+        let status = controller?.manager.activityGroups.flatMap(\.tabs).map(\.status).filter(\.unseen).max {
             ($0.badge?.rawValue ?? -1) < ($1.badge?.rawValue ?? -1)
         } ?? .none
         badge.configure(status, background: .windowBackgroundColor, colored: ProgramActivitySettings.shared.value.color)
         activity.setAccessibilityLabel("Activity")
-        activity.setAccessibilityValue(TabStatus.activityAccessibilityValue(count: controller?.manager.groups.flatMap(\.tabs).filter {
+        activity.setAccessibilityValue(TabStatus.activityAccessibilityValue(count: controller?.manager.activityGroups.flatMap(\.tabs).filter {
             $0.status.unseen
         }.count ?? 0))
         needsLayout = true

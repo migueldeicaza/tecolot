@@ -40,7 +40,8 @@ final class TerminalNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// Retains the inactive-app Dock bounce independently of the badge count.
     func requestAttention(from controller: TerminalSessionController, now: Date = Date(), appActive: Bool? = nil) {
-        guard !(appActive ?? NSApp.isActive), controller.owningTab?.isMuted != true else {
+        let interactive = appActive ?? (NSApp.isActive || AppFocusState.isInteractive(controller.surface?.window))
+        guard !interactive, controller.owningTab?.isMuted != true else {
             return
         }
         let tab = controller.owningTab?.id ?? controller.id
@@ -231,10 +232,10 @@ final class TerminalNotifier: NSObject, UNUserNotificationCenterDelegate {
         return content
     }
 
-    /// True when the pane is the focused pane of the key window of the
-    /// active app.
+    /// True when the pane is the focused pane of the interactive key window
+    /// (active app window, or visible key Quick Terminal panel).
     static func isInFront(_ controller: TerminalSessionController) -> Bool {
-        guard NSApp.isActive, let window = controller.surface?.window, window.isKeyWindow else {
+        guard let window = controller.surface?.window, AppFocusState.isInteractive(window) else {
             return false
         }
         return TerminalSessionRegistry.shared.controller(for: window) === controller

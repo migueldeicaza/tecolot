@@ -71,7 +71,7 @@ final class ProgramActivityCenter {
         } else {
             tabsByWorkspace.removeAll(keepingCapacity: true)
             statuses.removeAll(keepingCapacity: true)
-            for group in manager.groups {
+            for group in manager.activityGroups {
                 for tab in group.tabs {
                     if let workspace = tab.loadedWorkspace {
                         tabsByWorkspace[ObjectIdentifier(workspace)] = tab

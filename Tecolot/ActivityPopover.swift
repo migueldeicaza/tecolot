@@ -343,7 +343,7 @@ final class ActivityPopover: NSViewController, NSSearchFieldDelegate {
         var values: [ActivityEntry] = []
         var icons = TabStripPreferences()
         icons.iconCount = 1
-        for group in owner.manager.groups {
+        for group in owner.manager.activityGroups {
             for tab in group.tabs where !tab.isDormant {
                 let status = tab.status
                 guard status.winner != nil || status.badge != nil else {
@@ -431,7 +431,7 @@ final class ActivityPopover: NSViewController, NSSearchFieldDelegate {
     /// Reveals the existing winning pane or group without duplicating its view.
     private func choose(_ entry: ActivityEntry) {
         guard
-            let owner, let group = owner.manager.groups.first(where: {
+            let owner, let group = owner.manager.activityGroups.first(where: {
                 $0.id == entry.groupID
             }),
             let tab = group.tabs.first(where: {

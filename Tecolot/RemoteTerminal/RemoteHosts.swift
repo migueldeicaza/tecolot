@@ -17,6 +17,26 @@ enum RemotePromptVisibility {
             }
         })
     }
+
+    /// Returns links observed by a visible, key non-activating Quick Terminal panel
+    /// (including while an attached sheet is key), so remote Quick Terminal reconnects
+    /// can prompt even when NSApp.isActive is false without waking background workspaces.
+    static func interactiveNonActivatingLinks<ID: Hashable>(
+        _ connections: Set<ID>,
+        windows: (ID) -> [() -> NSWindow?],
+        keyWindow: NSWindow? = NSApp.keyWindow
+    ) -> Set<ID> {
+        guard let host = AppFocusState.effectiveWindow(for: keyWindow) as? QuickTerminalPanel,
+              host.isVisible
+        else {
+            return []
+        }
+        return Set(connections.filter { id in
+            windows(id).contains { provider in
+                provider() === host
+            }
+        })
+    }
 }
 
 /// The question before the first helper install on a host. The panes and
@@ -294,10 +314,15 @@ final class RemoteHosts {
         guard !links.isEmpty else {
             return false
         }
-        let visible = RemotePromptVisibility.visibleLinks(Set(links.values.map(ObjectIdentifier.init))) { key in
-            observers[key]?.values.map(\.window) ?? []
+        let ids = Set(links.values.map(ObjectIdentifier.init))
+        let windowProviders: (ObjectIdentifier) -> [() -> NSWindow?] = { key in
+            self.observers[key]?.values.map(\.window) ?? []
         }
-        return active.setVisibleLinks(visible)
+        let visible = RemotePromptVisibility.visibleLinks(ids, windows: windowProviders)
+        let interactiveNonActivating = RemotePromptVisibility.interactiveNonActivatingLinks(ids, windows: windowProviders)
+        let visibleChanged = active.setVisibleLinks(visible)
+        let nonActivatingChanged = active.setInteractiveNonActivatingLinks(interactiveNonActivating)
+        return visibleChanged || nonActivatingChanged
     }
 
     /// Answers the install question that the panes show.
@@ -698,6 +723,7 @@ nonisolated final class RemoteAppActivity: Sendable {
     private struct State {
         var active = false
         var visibleLinks: Set<ObjectIdentifier> = []
+        var interactiveNonActivatingLinks: Set<ObjectIdentifier> = []
     }
     private let value = Mutex(State())
     /// Records app activation without consulting AppKit from an SSH queue.
@@ -717,10 +743,23 @@ nonisolated final class RemoteAppActivity: Sendable {
             return true
         }
     }
-    /// Automatic prompts require both active app focus and a visible observer of this host.
+    /// Replaces the set of links currently observed by a key non-activating Quick Terminal panel.
+    @discardableResult
+    func setInteractiveNonActivatingLinks(_ links: Set<ObjectIdentifier>) -> Bool {
+        value.withLock {
+            guard $0.interactiveNonActivatingLinks != links else {
+                return false
+            }
+            $0.interactiveNonActivatingLinks = links
+            return true
+        }
+    }
+    /// Automatic prompts require either active app focus with a visible observer of this host,
+    /// or an interactive key non-activating Quick Terminal panel observing this host.
     func canPrompt(link: ObjectIdentifier) -> Bool {
         value.withLock {
-            $0.active && $0.visibleLinks.contains(link)
+            ($0.active && $0.visibleLinks.contains(link))
+                || $0.interactiveNonActivatingLinks.contains(link)
         }
     }
 }

@@ -21,6 +21,11 @@ import UniformTypeIdentifiers
 enum TerminalWindowTransparency {
     @MainActor
     static func apply(to window: NSWindow, isEnabled: Bool) {
+        // QuickTerminalPanel clips rounded corners and slides an inner layer inside a
+        // fixed transparent frame, so it must never be flipped to an opaque window.
+        guard !(window is QuickTerminalPanel) else {
+            return
+        }
         if isEnabled {
             guard window.isOpaque || window.backgroundColor != .clear else {
                 return
@@ -185,6 +190,9 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
     @ObservationIgnored private var windowKeyObserver: NSObjectProtocol?
     @ObservationIgnored private var windowUpdateObserver: NSObjectProtocol?
     @ObservationIgnored private var previewBackgroundOpacity: Double?
+    /// Per-session opacity override applied by a standalone host (such as Quick Terminal),
+    /// kept separate from `previewBackgroundOpacity` so the Settings slider cannot clear it.
+    private var hostBackgroundOpacityOverride: Double?
     /// The font size that Bigger/Smaller Font chose for a persistent pane.
     /// It stays when the pane reconnects; a profile change resets it, as
     /// in a local pane.
@@ -374,6 +382,7 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
         didResolveLaunch = true
         profile = source.profile
         themeOverride = source.themeOverride
+        hostBackgroundOpacityOverride = source.hostBackgroundOpacityOverride
         remoteDestination = source.remoteDestination
         launchDirectory = source.resolvedWorkingDirectory()
         wantsPersistentSession = source.isPersistent
@@ -698,11 +707,25 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
     }
 
     /// Applies an unsaved opacity value while the Settings slider is active.
-    /// A nil value restores the persisted profile value.
+    /// A nil value restores the host override or persisted profile value.
     @MainActor
     func previewBackgroundOpacity(_ opacity: Double?) {
         let oldOpacity = effectiveBackgroundOpacity
         previewBackgroundOpacity = opacity
+        applyEffectiveBackgroundOpacityChange(from: oldOpacity)
+    }
+
+    /// Applies or clears a per-session host opacity override (for example, Quick Terminal
+    /// custom style opacity) without interfering with `previewBackgroundOpacity`.
+    @MainActor
+    func setBackgroundOpacityOverride(_ opacity: Double?) {
+        let oldOpacity = effectiveBackgroundOpacity
+        hostBackgroundOpacityOverride = opacity
+        applyEffectiveBackgroundOpacityChange(from: oldOpacity)
+    }
+
+    @MainActor
+    private func applyEffectiveBackgroundOpacityChange(from oldOpacity: Double) {
         let newOpacity = effectiveBackgroundOpacity
         guard oldOpacity != newOpacity else {
             return
@@ -731,7 +754,7 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
     }
 
     var effectiveBackgroundOpacity: Double {
-        previewBackgroundOpacity ?? profile.backgroundOpacity
+        previewBackgroundOpacity ?? hostBackgroundOpacityOverride ?? profile.backgroundOpacity
     }
 
     /// A translucent terminal background only composites when the hosting
@@ -852,7 +875,7 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
         if workspace?.participatesInWindow != false {
             TerminalSessionRegistry.shared.focus(controller: self, for: window)
         }
-        if NSApp.isActive, window.isKeyWindow, surface?.isHiddenOrHasHiddenAncestor == false {
+        if AppFocusState.isInteractive(window), surface?.isHiddenOrHasHiddenAncestor == false {
             markProgramActivitySeenIfVisible()
         }
         updateWindowTitle()
@@ -860,6 +883,10 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
 
     /// Brings the window of this pane to the front and focuses the pane.
     func reveal() {
+        if let onReveal = workspace?.onReveal {
+            onReveal(self)
+            return
+        }
         (workspace?.windowManager ?? .shared).reveal(self)
         guard let surface, let window = surface.window else {
             return
@@ -980,9 +1007,14 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
     }
 
     var isProgramActivityVisible: Bool {
-        NSApp.isActive && isProgramTabShown && surface?.window?.isKeyWindow == true
+        isProgramTabShown && AppFocusState.isInteractive(surface?.window)
     }
     var isProgramTabShown: Bool {
+        if let isStandaloneVisible = workspace?.isStandaloneVisible,
+           owningTab == nil || owningTab?.group?.isQuickTerminal == true
+        {
+            return isStandaloneVisible()
+        }
         if let tab = owningTab, let group = tab.group {
             let manager = workspace?.windowManager ?? .shared
             return group.selection == tab.id && manager.window(showing: group) != nil
@@ -1138,6 +1170,10 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
             guard workspace.contains(self) else {
                 return
             }
+        }
+        if let onCloseLastPane = workspace?.onCloseLastPane {
+            onCloseLastPane()
+            return
         }
         let manager = workspace?.windowManager ?? .shared
         if
@@ -1689,6 +1725,10 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
             return
         }
         guard let workspace, workspace.paneCount > 1 else {
+            if let onRequestCloseLastPane = workspace?.onRequestCloseLastPane {
+                onRequestCloseLastPane()
+                return
+            }
             if
                 let owner = (workspace?.windowManager ?? .shared).controller(for: window),
                 let tab = owner.group.selectedTab {
@@ -1967,8 +2007,9 @@ final class TerminalSessionController: NSObject, LocalProcessTerminalViewDelegat
         }
         registerWindowIfAvailable()
         // A view update can request focus while the app is in the background.
-        // Do not let an internal focus request activate the app or raise a window.
-        guard NSApp.isActive, window.isKeyWindow else {
+        // Do not let an internal focus request activate the app or raise a window,
+        // unless the window is the visible, key Quick Terminal overlay.
+        guard AppFocusState.isInteractive(window) else {
             return
         }
         guard Self.canAutomaticallyFocus(from: window.firstResponder, in: window) else {

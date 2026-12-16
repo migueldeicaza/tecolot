@@ -100,7 +100,8 @@ struct SettingsSearchTests {
     }
 
     @Test func keywordsFindRowsThatDoNotShowTheWord() {
-        #expect(ids("transparency") == [.appearanceBackgroundOpacity])
+        #expect(ids("transparency").contains(.appearanceBackgroundOpacity))
+        #expect(ids("transparency").contains(.quickTerminalOpacity))
         #expect(ids("gpu") == [.generalUseMetal])
         #expect(ids("terminfo") == [.terminalDeclareAs])
         #expect(ids("keybindings").contains(.keyboardKeyMappings))

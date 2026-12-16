@@ -328,5 +328,9 @@ final class PaneSettingsObserver {
         previousThemes = nextThemes
         previousIsDark = nextIsDark
         manager.refreshWindows(affectedControllers: affected, systemAppearanceChanged: appearanceChanged)
+        QuickTerminalController.shared.refreshAppearance(
+            affectedControllers: affected,
+            systemAppearanceChanged: appearanceChanged
+        )
     }
 }

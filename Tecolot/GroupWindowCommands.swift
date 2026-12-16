@@ -46,6 +46,10 @@ struct GroupWindowCommands: Commands {
             .disabled(owner == nil)
         }
         CommandGroup(after: .windowArrangement) {
+            Button("Toggle Quick Terminal") {
+                QuickTerminalController.shared.toggle()
+            }
+            Divider()
             Button("Activity") {
                 owner?.toggleActivity()
             }

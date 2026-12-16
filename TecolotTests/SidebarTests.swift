@@ -73,11 +73,11 @@ struct SidebarTests {
         #expect(owner.sidebar.model?.numberedTabs.map(\.tab.title) == ["Three"])
     }
 
-    @Test func orderedKindsCollapseFilterAndDigitDestinations() {
+    @Test func orderedKindsCollapseFilterAndDigitDestinations() throws {
         let manager = manager()
         defer { stop(manager) }
         let current = manager.newGroup(tab: live("One"))
-        let owner = manager.openWindow(group: current)
+        let owner = try #require(manager.openWindow(group: current))
         let other = manager.newGroup(tab: live("Two"))
         _ = manager.openWindow(group: other)
         let background = manager.newGroup(tab: live("Three"))

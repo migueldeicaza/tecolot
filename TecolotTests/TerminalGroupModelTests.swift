@@ -219,9 +219,9 @@ struct TerminalWindowManagerTests {
         let manager = manager()
         let firstTab = tab()
         let first = manager.newGroup(tab: firstTab)
-        let a = manager.openWindow(group: first)
+        let a = try #require(manager.openWindow(group: first))
         let second = manager.newGroup(tab: tab())
-        let b = manager.openWindow(group: second)
+        let b = try #require(manager.openWindow(group: second))
         let moved = tab()
         manager.addTab(moved, to: first)
         manager.move(moved, from: first, to: second)
@@ -256,14 +256,14 @@ struct TerminalWindowManagerTests {
         #expect(manager.windows.isEmpty)
     }
 
-    @Test func lastTabFallsBackToMostRecentlyShownBackgroundGroup() {
+    @Test func lastTabFallsBackToMostRecentlyShownBackgroundGroup() throws {
         let manager = manager()
         let oldest = manager.newGroup(tab: tab())
         let recent = manager.newGroup(tab: tab())
         oldest.lastShownAt = Date(timeIntervalSince1970: 1)
         recent.lastShownAt = Date(timeIntervalSince1970: 2)
         let current = manager.newGroup(tab: tab())
-        let window = manager.openWindow(group: current)
+        let window = try #require(manager.openWindow(group: current))
         if let tab = current.tabs.first {
             manager.closeTab(tab, in: current)
         }
@@ -417,7 +417,7 @@ struct TerminalGroupRegistryTests {
         let second = TerminalTab(startsProcesses: false)
         let group = manager.newGroup(tab: first)
         manager.addTab(second, to: group)
-        let window = manager.openWindow(group: group)
+        let window = try #require(manager.openWindow(group: group))
         manager.closeWindow(window)
         let a = try #require(first.workspace.focusedController)
         let b = try #require(second.workspace.focusedController)
@@ -579,7 +579,7 @@ struct TerminalGroupRegistryTests {
         let firstTab = TerminalTab(startsProcesses: false)
         firstTab.customName = "Build"
         let group = manager.newGroup(tab: firstTab)
-        let window = manager.openWindow(group: group)
+        let window = try #require(manager.openWindow(group: group))
         let secondTab = TerminalTab(startsProcesses: false)
         manager.addTab(secondTab, to: group)
         manager.select(firstTab, in: group)
@@ -638,7 +638,7 @@ struct GroupClosePolicyTests {
         while TerminalClosePolicy.runningTaskCount(in: registry.allControllers) == 0, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
-        let window = manager.openWindow(group: group)
+        let window = try #require(manager.openWindow(group: group))
         manager.closeWindow(window)
         #expect(GroupCloseConfirmation.requiresConfirmation(group))
         #expect(TerminalClosePolicy.runningTaskCount(in: registry.allControllers) == 1)
