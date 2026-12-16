@@ -167,19 +167,22 @@ struct TerminalAppIconResolverTests {
         }
     }
 
-    @Test func midnightCommanderUsesFullBleedTileArt() throws {
+    @Test func midnightCommanderUsesTheSameArtworkForTabsAndHeaders() throws {
         #expect(ProgramGlyphCatalog.entry(forID: "mc").tileAsset == "TerminalTile-mc")
         let resolver = TerminalAppIconResolver()
         let match = ProgramGlyphCatalog.matcher.match(executablePath: "/opt/bin/mc")
         let glyph = resolver.resolvedTabIcon(for: match)
         #expect(!glyph.isAppIcon)
         let art = try #require(glyph.tileArt)
+        #expect(resolver.icon(for: match) === art)
         // The artwork has the 5:4 shape of the front tile interior.
         #expect(abs(art.size.width / art.size.height - 1.25) < 0.01)
 
         // An entry without tile artwork keeps the glyph tile.
         let htop = ProgramGlyphCatalog.matcher.match(executablePath: "/opt/bin/htop")
-        #expect(resolver.resolvedTabIcon(for: htop).tileArt == nil)
+        let htopGlyph = resolver.resolvedTabIcon(for: htop)
+        #expect(htopGlyph.tileArt == nil)
+        #expect(resolver.icon(for: htop) === htopGlyph.image)
     }
 
     @Test func antigravityUsesInstalledAppIconWhenAvailable() {

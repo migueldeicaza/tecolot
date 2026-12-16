@@ -15,7 +15,6 @@ final class TerminalAppIconResolver {
 
     private static let maxBundlePathCacheEntries = 512
 
-    private var iconCache: [CacheKey: NSImage] = [:]
     private var tabGlyphCache: [CacheKey: TabGlyph] = [:]
     private var bundlePathCache: [String: String?] = [:]
 
@@ -25,8 +24,7 @@ final class TerminalAppIconResolver {
     struct TabGlyph {
         let image: NSImage
         let isAppIcon: Bool
-        /// Full-bleed artwork for a colored tile, from the `tileAsset` of the
-        /// catalog entry. It is `nil` when an app icon fills the tile.
+        /// Colored tabs and headers share this artwork when available.
         var tileArt: NSImage? = nil
     }
 
@@ -58,32 +56,10 @@ final class TerminalAppIconResolver {
         return nil
     }
 
-    /// Bare icon for pane headers and content headers (§6.4).
+    /// Pane and content headers use the same artwork as colored tabs.
     func icon(for match: ProgramMatch?) -> NSImage {
-        let entry = ProgramGlyphCatalog.entry(for: match)
-        let key = CacheKey(entryID: entry.id, localPath: match?.localPath)
-        if let cached = iconCache[key] {
-            return cached
-        }
-        let bundlePath = enclosingAppBundlePath(for: match?.localPath)
-        let image: NSImage
-        switch entry.iconPreference {
-        case .installedApp:
-            image = installedAppIcon(for: entry)
-                ?? appIcon(at: bundlePath)
-                ?? bundledBrandIcon(for: entry)
-                ?? symbolIcon(for: entry)
-        case .brandAsset:
-            image = bundledBrandIcon(for: entry)
-                ?? appIcon(at: bundlePath)
-                ?? symbolIcon(for: entry)
-        case .default:
-            image = appIcon(at: bundlePath)
-                ?? bundledBrandIcon(for: entry)
-                ?? symbolIcon(for: entry)
-        }
-        iconCache[key] = image
-        return image
+        let glyph = resolvedTabIcon(for: match)
+        return glyph.tileArt ?? glyph.image
     }
 
     /// Tile artwork for the tab strip (§6.4).

@@ -23,8 +23,7 @@ nonisolated enum ProgramGlyphCatalog {
         var interpreter = false
         var pager = false
         var brandAsset: String? = nil
-        /// Full-bleed artwork that fills a colored tab tile. Gray tiles and
-        /// pane headers continue to use the brand asset or the symbol.
+        /// Artwork for colored tabs and headers. Gray tabs use the brand asset or symbol.
         var tileAsset: String? = nil
         var bundleIDs: [String] = []
         var iconPreference: IconPreference = .default
@@ -185,10 +184,8 @@ nonisolated enum ProgramGlyphCatalog {
         ),
         Entry(id: "btop", displayName: "btop", background: Palette.rose, symbol: "waveform.path.ecg"),
         Entry(id: "top", displayName: "top", background: Palette.blue, symbol: "waveform.path.ecg"),
-        // The tile is the classic Midnight Commander panel blue. The glyph
-        // has a translucent panel fill, thus the gray tile shows its details.
-        // A colored tile shows the full-bleed tile artwork, not the glyph:
-        // a night sky with a moon, between the menu bar and the key bar.
+        // The translucent panels keep the glyph visible on gray tabs.
+        // Colored tabs and headers show the moon and stars.
         Entry(
             id: "mc",
             displayName: "Midnight Commander",
