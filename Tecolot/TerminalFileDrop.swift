@@ -1,31 +1,256 @@
 import AppKit
 
 enum TerminalFileDrop {
+    /// Legacy filename array pasteboard type used by Terminal.app and older/cross-platform drag sources.
+    static let filenamesPasteboardType = NSPasteboard.PasteboardType("NSFilenamesPboardType")
+
+    /// Pasteboard types that can carry dragged filenames, file URLs, or raw images.
+    static let draggedTypes: [NSPasteboard.PasteboardType] = [
+        .fileURL,
+        filenamesPasteboardType,
+        .URL,
+        .png,
+        .tiff,
+    ]
+
+    /// Destination directory for materialized clipboard/dropped images. Tests can override this.
+    @MainActor
+    static var temporaryImageDirectory: URL = FileManager.default.temporaryDirectory
+
+    @MainActor
+    private static var cachedImagePaste: (pasteboardName: NSPasteboard.Name, changeCount: Int, urls: [URL])?
+
+    @MainActor
+    static func dragOperation(for sender: any NSDraggingInfo) -> NSDragOperation {
+        let mask = sender.draggingSourceOperationMask
+        let operation: NSDragOperation
+        if mask.contains(.copy) {
+            operation = .copy
+        } else if mask.contains(.generic) {
+            operation = .generic
+        } else {
+            return []
+        }
+        guard canAcceptDrop(from: sender.draggingPasteboard) else {
+            return []
+        }
+        return operation
+    }
+
+    @MainActor
+    static func canAcceptDrop(from pasteboard: NSPasteboard) -> Bool {
+        hasFileURLs(in: pasteboard) || hasImageData(in: pasteboard)
+    }
+
     @MainActor
     static func hasFileURLs(in pasteboard: NSPasteboard) -> Bool {
-        pasteboard.canReadObject(
+        if pasteboard.canReadObject(
             forClasses: [NSURL.self],
             options: [.urlReadingFileURLsOnly: true]
-        )
+        ) {
+            return true
+        }
+        return legacyFilenames(in: pasteboard) != nil || publicURLFilePaths(in: pasteboard) != nil
+    }
+
+    @MainActor
+    static func hasImageData(in pasteboard: NSPasteboard) -> Bool {
+        if let types = pasteboard.types, types.contains(.png) || types.contains(.tiff) {
+            return true
+        }
+        if let items = pasteboard.pasteboardItems {
+            return items.contains { item in
+                item.types.contains(.png) || item.types.contains(.tiff)
+            }
+        }
+        return false
+    }
+
+    @MainActor
+    static func filePaths(from pasteboard: NSPasteboard) -> [String]? {
+        if let urls = pasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [NSURL], !urls.isEmpty {
+            let paths = urls.compactMap { nsURL -> String? in
+                guard nsURL.isFileURL else {
+                    return nil
+                }
+                return resolvedPath(for: nsURL)
+            }
+            if !paths.isEmpty {
+                return paths
+            }
+        }
+        if let legacy = legacyFilenames(in: pasteboard) {
+            return legacy
+        }
+        return publicURLFilePaths(in: pasteboard)
     }
 
     @MainActor
     static func text(from pasteboard: NSPasteboard, dialect: TerminalShellDialect) -> String? {
-        guard
-            let urls = pasteboard.readObjects(
-                forClasses: [NSURL.self],
-                options: [.urlReadingFileURLsOnly: true]
-            ) as? [URL], !urls.isEmpty else {
+        guard let paths = filePaths(from: pasteboard), !paths.isEmpty else {
             return nil
         }
+        return formatPaths(paths, dialect: dialect)
+    }
+
+    /// Formats a drop or non-text pasteboard: existing file URLs/filenames always take precedence over raw image data.
+    @MainActor
+    static func dropText(from pasteboard: NSPasteboard, dialect: TerminalShellDialect) -> String? {
+        text(from: pasteboard, dialect: dialect) ?? imageText(from: pasteboard, dialect: dialect)
+    }
+
+    /// Writes each PNG (or TIFF converted to PNG) image item on `pasteboard` to a temporary file
+    /// and returns their shell-quoted paths joined with spaces and a trailing space.
+    @MainActor
+    static func imageText(from pasteboard: NSPasteboard, dialect: TerminalShellDialect) -> String? {
+        let urls = materializeImages(from: pasteboard)
+        guard !urls.isEmpty else {
+            return nil
+        }
+        return formatPaths(urls.map(\.path), dialect: dialect)
+    }
+
+    @MainActor
+    static func materializeImages(from pasteboard: NSPasteboard) -> [URL] {
+        guard hasImageData(in: pasteboard) else {
+            return []
+        }
+        let blobs = pngBlobs(from: pasteboard)
+        guard !blobs.isEmpty else {
+            return []
+        }
+        let changeCount = pasteboard.changeCount
+        if let cached = cachedImagePaste,
+           cached.pasteboardName == pasteboard.name,
+           cached.changeCount == changeCount,
+           cached.urls.count == blobs.count,
+           zip(cached.urls, blobs).allSatisfy({ url, expected in
+               (try? Data(contentsOf: url)) == expected
+           }) {
+            return cached.urls
+        }
+        let directory = temporaryImageDirectory
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var urls: [URL] = []
+        urls.reserveCapacity(blobs.count)
+        for blob in blobs {
+            let url = directory.appendingPathComponent("tecolot-image-\(UUID().uuidString).png")
+            do {
+                try blob.write(to: url, options: .atomic)
+                urls.append(url)
+            } catch {
+                for written in urls {
+                    try? FileManager.default.removeItem(at: written)
+                }
+                return []
+            }
+        }
+        cachedImagePaste = (pasteboard.name, changeCount, urls)
+        return urls
+    }
+
+    @MainActor
+    static func materializeImage(from pasteboard: NSPasteboard) -> URL? {
+        materializeImages(from: pasteboard).first
+    }
+
+    private static func formatPaths(_ paths: [String], dialect: TerminalShellDialect) -> String? {
         var arguments: [String] = []
-        for url in urls {
-            guard let argument = shellQuotedPath(url.path, dialect: dialect) else {
+        arguments.reserveCapacity(paths.count)
+        for path in paths {
+            guard let argument = shellQuotedPath(path, dialect: dialect) else {
                 return nil
             }
             arguments.append(argument)
         }
         return arguments.joined(separator: " ") + " "
+    }
+
+    @MainActor
+    private static func pngBlobs(from pasteboard: NSPasteboard) -> [Data] {
+        if let items = pasteboard.pasteboardItems, !items.isEmpty {
+            var blobs: [Data] = []
+            for item in items {
+                if let png = pngData(from: item) {
+                    blobs.append(png)
+                }
+            }
+            if !blobs.isEmpty {
+                return blobs
+            }
+        }
+        if let png = pasteboard.data(forType: .png), !png.isEmpty {
+            return [png]
+        }
+        if let tiff = pasteboard.data(forType: .tiff), !tiff.isEmpty,
+           let converted = convertTIFFToPNG(tiff) {
+            return [converted]
+        }
+        return []
+    }
+
+    @MainActor
+    private static func pngData(from item: NSPasteboardItem) -> Data? {
+        if let png = item.data(forType: .png), !png.isEmpty {
+            return png
+        }
+        if let tiff = item.data(forType: .tiff), !tiff.isEmpty {
+            return convertTIFFToPNG(tiff)
+        }
+        return nil
+    }
+
+    private static func convertTIFFToPNG(_ tiff: Data) -> Data? {
+        guard let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]),
+              !png.isEmpty
+        else {
+            return nil
+        }
+        return png
+    }
+
+    private static func resolvedPath(for nsURL: NSURL) -> String? {
+        if nsURL.isFileReferenceURL(), let pathURL = nsURL.filePathURL {
+            return pathURL.path
+        }
+        return nsURL.path
+    }
+
+    @MainActor
+    private static func legacyFilenames(in pasteboard: NSPasteboard) -> [String]? {
+        guard pasteboard.types?.contains(filenamesPasteboardType) == true,
+              let paths = pasteboard.propertyList(forType: filenamesPasteboardType) as? [String]
+        else {
+            return nil
+        }
+        let nonEmpty = paths.filter { !$0.isEmpty }
+        return nonEmpty.isEmpty ? nil : nonEmpty
+    }
+
+    @MainActor
+    private static func publicURLFilePaths(in pasteboard: NSPasteboard) -> [String]? {
+        guard pasteboard.types?.contains(.URL) == true,
+              let items = pasteboard.pasteboardItems
+        else {
+            return nil
+        }
+        var paths: [String] = []
+        for item in items {
+            guard let raw = item.string(forType: .URL),
+                  let nsURL = NSURL(string: raw),
+                  nsURL.isFileURL,
+                  let path = resolvedPath(for: nsURL),
+                  !path.isEmpty
+            else {
+                continue
+            }
+            paths.append(path)
+        }
+        return paths.isEmpty ? nil : paths
     }
 
     /// Produces one literal argument at an ordinary shell argument boundary,

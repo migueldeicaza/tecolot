@@ -3,6 +3,9 @@ import Darwin
 @testable import SwiftTerm
 import Testing
 @testable import Tecolot
+import TecolotSessionClient
+import TecolotTransport
+import TecolotWire
 
 @MainActor
 struct TerminalFileDropTests {
@@ -17,6 +20,44 @@ struct TerminalFileDropTests {
         #expect(TerminalFileDrop.hasFileURLs(in: pasteboard))
         #expect(TerminalFileDrop.text(from: pasteboard, dialect: .zsh) == "'/tmp/My document.txt' /tmp/folder ")
         #expect(TerminalFileDrop.text(from: pasteboard, dialect: .nushell) == "\"/tmp/My document.txt\" /tmp/folder ")
+    }
+
+    @Test func acceptsLegacyFilenamesPublicURLFileURLsAndFileReferenceURLs() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+
+        // Legacy NSFilenamesPboardType (used by Terminal.app and older/cross-platform drag sources).
+        pasteboard.declareTypes([TerminalFileDrop.filenamesPasteboardType], owner: nil)
+        #expect(pasteboard.setPropertyList(
+            ["/tmp/first file.txt", "/tmp/second.txt"],
+            forType: TerminalFileDrop.filenamesPasteboardType
+        ))
+        #expect(TerminalFileDrop.hasFileURLs(in: pasteboard))
+        #expect(TerminalFileDrop.text(from: pasteboard, dialect: .zsh) == "'/tmp/first file.txt' /tmp/second.txt ")
+
+        // File URL provided under public.url.
+        pasteboard.clearContents()
+        let urlItem = NSPasteboardItem()
+        #expect(urlItem.setString(URL(fileURLWithPath: "/tmp/via url.txt").absoluteString, forType: .URL))
+        #expect(pasteboard.writeObjects([urlItem]))
+        #expect(TerminalFileDrop.hasFileURLs(in: pasteboard))
+        #expect(TerminalFileDrop.text(from: pasteboard, dialect: .zsh) == "'/tmp/via url.txt' ")
+
+        // Finder file-reference URL (file:///.file/id=...) resolves to its POSIX path.
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("ref file.txt")
+        try Data().write(to: file)
+        let referenceURL = try #require(NSURL(fileURLWithPath: file.path).fileReferenceURL() as NSURL?)
+        #expect(referenceURL.isFileReferenceURL())
+        pasteboard.clearContents()
+        let refItem = NSPasteboardItem()
+        #expect(refItem.setString(try #require(referenceURL.absoluteString), forType: .fileURL))
+        #expect(pasteboard.writeObjects([refItem]))
+        #expect(TerminalFileDrop.hasFileURLs(in: pasteboard))
+        let resolvedPath = try #require(referenceURL.filePathURL?.path)
+        let expected = try #require(TerminalFileDrop.shellQuotedPath(resolvedPath, dialect: .zsh)) + " "
+        #expect(TerminalFileDrop.text(from: pasteboard, dialect: .zsh) == expected)
     }
 
     @Test func rejectsTextAndWebURLs() throws {
@@ -167,7 +208,9 @@ struct TerminalFileDropTests {
         hostView.layoutSubtreeIfNeeded()
         let firstTerminal = try #require(firstController.terminal as? AppTerminalView)
         let secondTerminal = try #require(secondController.terminal as? AppTerminalView)
-        #expect(firstTerminal.registeredDraggedTypes.contains(.fileURL))
+        for type in TerminalFileDrop.draggedTypes {
+            #expect(firstTerminal.registeredDraggedTypes.contains(type))
+        }
         #expect(window.makeFirstResponder(secondTerminal))
         secondController.didBecomeFocused()
         let inspector = StubProcessInspector()
@@ -198,11 +241,172 @@ struct TerminalFileDropTests {
         #expect(terminal.draggingUpdated(drag) == .copy)
         #expect(terminal.prepareForDragOperation(drag))
         #expect(inspector.descriptors.isEmpty)
+        drag.draggingSourceOperationMask = .generic
+        #expect(terminal.draggingEntered(drag) == .generic)
+        #expect(terminal.draggingUpdated(drag) == .generic)
+        #expect(terminal.prepareForDragOperation(drag))
+        #expect(inspector.descriptors.isEmpty)
         drag.draggingSourceOperationMask = .move
         #expect(terminal.draggingUpdated(drag).isEmpty)
         #expect(!terminal.prepareForDragOperation(drag))
         #expect(!terminal.performDragOperation(drag))
         #expect(inspector.descriptors.isEmpty)
+    }
+
+    @Test func containerForwardsFileDropsToTerminal() async throws {
+        let terminal = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let inspector = StubProcessInspector()
+        inspector.paths[101] = "/bin/zsh"
+        terminal.fileDropShellResolver = TerminalShellResolver(processInspector: inspector)
+        let receiver = PasteReceiver()
+        terminal.terminalDelegate = receiver
+        let container = TerminalSessionContainerView(terminal: terminal, padding: 12, top: 12)
+        for type in TerminalFileDrop.draggedTypes {
+            #expect(container.registeredDraggedTypes.contains(type))
+        }
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.writeObjects([URL(fileURLWithPath: "/tmp/padded drop.txt") as NSURL])
+        let drag = FileDraggingInfo(pasteboard: pasteboard)
+        #expect(container.draggingEntered(drag) == .copy)
+        #expect(container.prepareForDragOperation(drag))
+        #expect(container.performDragOperation(drag))
+        try await waitUntil("container did not forward dropped file paste") {
+            !receiver.data.isEmpty
+        }
+        #expect(receiver.data == Data("'/tmp/padded drop.txt' ".utf8))
+    }
+
+    @Test func localPersistentPaneAcceptsFilenameDropsAndRemoteRejectsInsert() async throws {
+        let controller = TerminalSessionController(startsProcess: false)
+        controller.persistentShellPID = 202
+        let (server, session, view) = try await makeConnectedPersistentView(controller: controller)
+        defer {
+            session.close()
+            server.close()
+            controller.terminate()
+        }
+
+        for type in TerminalFileDrop.draggedTypes {
+            #expect(view.registeredDraggedTypes.contains(type))
+        }
+
+        let inspector = StubProcessInspector()
+        inspector.paths[202] = "/opt/homebrew/bin/nu"
+        view.fileDropShellResolver = TerminalShellResolver(processInspector: inspector)
+
+        var pasted: [String] = []
+        view.fileDropPasteHandler = { pasted.append($0) }
+
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.writeObjects([URL(fileURLWithPath: "/tmp/persistent file.txt") as NSURL])
+        let drag = FileDraggingInfo(pasteboard: pasteboard)
+
+        #expect(view.draggingEntered(drag) == .copy)
+        #expect(view.prepareForDragOperation(drag))
+        #expect(view.performDragOperation(drag))
+        #expect(pasted == ["\"/tmp/persistent file.txt\" "])
+
+        // Disabled input rejects drops on local persistent panes.
+        view.remoteInputEnabled = false
+        #expect(view.draggingEntered(drag).isEmpty)
+        #expect(!view.performDragOperation(drag))
+        view.remoteInputEnabled = true
+
+        // If the shell has unknown children without foreground info, fall back to .unknown escaping.
+        inspector.childProcessIDs.insert(202)
+        pasted.removeAll()
+        #expect(view.performDragOperation(drag))
+        #expect(pasted == ["/tmp/persistent\\ file.txt "])
+
+        // Remote panes still accept hover (to show the remote-drop alert on perform) and never insert.
+        view.remoteDestination = "user@example.com"
+        #expect(view.draggingEntered(drag) == .copy)
+        #expect(!view.insertDroppedFiles(from: pasteboard))
+    }
+
+    @Test func persistentPaneRejectsDropsAndImagePasteWhenDisconnected() async throws {
+        let controller = TerminalSessionController(startsProcess: false)
+        controller.persistentShellPID = 202
+        let (server, session, view) = try await makeConnectedPersistentView(controller: controller)
+        defer {
+            session.close()
+            server.close()
+            controller.terminate()
+        }
+
+        let inspector = StubProcessInspector()
+        inspector.paths[202] = "/bin/zsh"
+        view.fileDropShellResolver = TerminalShellResolver(processInspector: inspector)
+        var pasted: [String] = []
+        view.fileDropPasteHandler = { pasted.append($0) }
+
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.writeObjects([URL(fileURLWithPath: "/tmp/file.txt") as NSURL])
+        view.pastePasteboard = pasteboard
+        let drag = FileDraggingInfo(pasteboard: pasteboard)
+        let pasteItem = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+
+        // Connected: accepted.
+        #expect(view.draggingEntered(drag) == .copy)
+        #expect(view.validateMenuItem(pasteItem))
+        #expect(view.makeContextMenu(pasteboard: pasteboard).items.contains { $0.title == "Paste" })
+
+        // Disconnect the session: drops and non-text pastes must be rejected instead of silently lost.
+        server.close()
+        try await waitUntil("session did not disconnect") {
+            !session.state.connected
+        }
+        #expect(view.draggingEntered(drag).isEmpty)
+        #expect(!view.prepareForDragOperation(drag))
+        #expect(!view.performDragOperation(drag))
+        #expect(!view.insertDroppedFiles(from: pasteboard))
+        #expect(!view.validateMenuItem(pasteItem))
+        #expect(!view.makeContextMenu(pasteboard: pasteboard).items.contains { $0.title == "Paste" })
+        view.paste(self)
+        #expect(pasted.isEmpty)
+    }
+
+    @Test func persistentPaneUsesLiveTTYForegroundAndIgnoresStaleInfoWhenTrackingOff() async throws {
+        let controller = TerminalSessionController(startsProcess: false)
+        controller.persistentShellPID = 202
+        let (server, session, view) = try await makeConnectedPersistentView(controller: controller)
+        defer {
+            session.close()
+            server.close()
+            controller.terminate()
+        }
+
+        let inspector = StubProcessInspector()
+        inspector.paths[202] = "/bin/zsh"
+        inspector.paths[303] = "/opt/homebrew/bin/nu"
+        view.fileDropShellResolver = TerminalShellResolver(processInspector: inspector)
+
+        // Helper reported stale zsh foreground with hasChildren = true.
+        server.sendInfo(SessionInfoMessage(
+            shellPID: 202,
+            shellName: "zsh",
+            foreground: WireProcess(pid: 202, name: "zsh", path: "/bin/zsh"),
+            hasChildren: true
+        ))
+        try await waitUntil("session info did not arrive") {
+            session.state.info?.shellPID == 202
+        }
+
+        // Finding 6: Live kernel TTY PGID (303 -> nu) beats stale helper info (202 -> zsh) with zero lag.
+        inspector.ttyGroups[202] = 303
+        #expect(view.resolvedFileDropDialect() == .nushell)
+
+        // Finding 5: With tracking off and no TTY PGID, stale info.hasChildren (true) must not override
+        // live hasChildren (false) on a Nushell pane.
+        inspector.ttyGroups.removeAll()
+        inspector.paths[202] = "/opt/homebrew/bin/nu"
+        controller.setRemoteInfoMode(.off)
+        #expect(view.resolvedFileDropDialect() == .nushell)
+        inspector.childProcessIDs.insert(202)
+        #expect(view.resolvedFileDropDialect() == .unknown)
     }
 
     @Test(.enabled(if: ShellFixture.supportsLiveShellSwitchTest))
@@ -285,6 +489,362 @@ struct TerminalFileDropTests {
         #expect(result.status == 0, "\(shell): \(result.stderr)")
         #expect(result.stderr.isEmpty, "\(shell): \(result.stderr)")
         #expect(result.stdout == Data((paths.joined(separator: "\0") + "\0").utf8), "\(shell) changed argument bytes or produced extra output")
+    }
+}
+
+@MainActor
+@Suite(.serialized)
+struct TerminalImageDropAndPasteTests {
+    private static let pngSignature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+
+    private func makeSampleBitmap() throws -> NSBitmapImageRep {
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 2,
+            pixelsHigh: 2,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        rep.setColor(.red, atX: 0, y: 0)
+        return rep
+    }
+
+    private func withTempImageDirectory<T>(_ body: (URL) async throws -> T) async throws -> T {
+        let directory = try makeTemporaryDirectory().resolvingSymlinksInPath()
+        let previous = TerminalFileDrop.temporaryImageDirectory
+        TerminalFileDrop.temporaryImageDirectory = directory
+        defer {
+            TerminalFileDrop.temporaryImageDirectory = previous
+            try? FileManager.default.removeItem(at: directory)
+        }
+        return try await body(directory)
+    }
+
+    @Test func rawPNGAndTIFFDropsMaterializeTempPNGWithoutWritingOnHover() async throws {
+        try await withTempImageDirectory { directory in
+            let rep = try makeSampleBitmap()
+            let pngData = try #require(rep.representation(using: .png, properties: [:]))
+            let tiffData = try #require(rep.tiffRepresentation)
+
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+
+            // Drag from a browser: web URL + PNG, no file URL.
+            let webURL = try #require(URL(string: "https://example.com/photo.png"))
+            pasteboard.writeObjects([webURL as NSURL])
+            pasteboard.setData(pngData, forType: .png)
+
+            let terminal = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+            let inspector = StubProcessInspector()
+            inspector.paths[101] = "/bin/zsh"
+            terminal.fileDropShellResolver = TerminalShellResolver(processInspector: inspector)
+            let receiver = PasteReceiver()
+            terminal.terminalDelegate = receiver
+
+            // Hover must accept without creating any temp file.
+            let drag = FileDraggingInfo(pasteboard: pasteboard)
+            #expect(terminal.draggingEntered(drag) == .copy)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+
+            // Drop materializes the PNG and pastes its quoted path.
+            #expect(terminal.performDragOperation(drag))
+            let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            #expect(files.count == 1)
+            let created = try #require(files.first)
+            let materialized = try #require(TerminalFileDrop.materializeImage(from: pasteboard))
+            #expect(created.resolvingSymlinksInPath() == materialized.resolvingSymlinksInPath())
+            #expect(created.pathExtension == "png")
+            #expect(try Data(contentsOf: created) == pngData)
+            let expected = try #require(TerminalFileDrop.shellQuotedPath(materialized.path, dialect: .zsh)) + " "
+            try await waitUntil("PNG drop paste was not delivered") {
+                !receiver.data.isEmpty
+            }
+            #expect(String(decoding: receiver.data, as: UTF8.self) == expected)
+
+            // TIFF-only drop converts to PNG.
+            pasteboard.clearContents()
+            pasteboard.setData(tiffData, forType: .tiff)
+            receiver.data = Data()
+            #expect(terminal.performDragOperation(drag))
+            let allFiles = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            #expect(allFiles.count == 2)
+            let tiffConverted = try #require(allFiles.first { $0 != created })
+            let convertedBytes = try Data(contentsOf: tiffConverted)
+            #expect(convertedBytes.starts(with: Self.pngSignature))
+
+            // Corrupt TIFF data writes no extra file and returns false.
+            pasteboard.clearContents()
+            pasteboard.setData(Data("not a tiff".utf8), forType: .tiff)
+            #expect(!terminal.insertDroppedFiles(from: pasteboard))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 2)
+        }
+    }
+
+    @Test func fileURLTakesPrecedenceOverImageDataAndCachesByChangeCount() async throws {
+        try await withTempImageDirectory { directory in
+            let rep = try makeSampleBitmap()
+            let pngData = try #require(rep.representation(using: .png, properties: [:]))
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+
+            // Both file URL and PNG present (e.g. dragging a PNG file from Finder): use the real file URL.
+            let realURL = URL(fileURLWithPath: "/tmp/real image.png")
+            pasteboard.writeObjects([realURL as NSURL])
+            pasteboard.setData(pngData, forType: .png)
+            #expect(TerminalFileDrop.dropText(from: pasteboard, dialect: .zsh) == "'/tmp/real image.png' ")
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+
+            // Image-only pasteboard caches temp file for the same changeCount.
+            pasteboard.clearContents()
+            pasteboard.setData(pngData, forType: .png)
+            let first = try #require(TerminalFileDrop.materializeImage(from: pasteboard))
+            let second = try #require(TerminalFileDrop.materializeImage(from: pasteboard))
+            #expect(first == second)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 1)
+
+            // Updating the pasteboard produces a fresh temp file.
+            pasteboard.clearContents()
+            pasteboard.setData(pngData, forType: .png)
+            let third = try #require(TerminalFileDrop.materializeImage(from: pasteboard))
+            #expect(third != first)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 2)
+
+            // Finding 4: Modifying a cached temp file in place invalidates the cache on the next paste.
+            try Data("edited in place".utf8).write(to: third)
+            let refreshed = try #require(TerminalFileDrop.materializeImage(from: pasteboard))
+            #expect(refreshed != third)
+            #expect(try Data(contentsOf: refreshed) == pngData)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 3)
+        }
+    }
+
+    @Test func multipleImageItemsMaterializeOneFilePerItemInOrder() async throws {
+        try await withTempImageDirectory { directory in
+            let rep1 = try makeSampleBitmap()
+            let rep2 = try makeSampleBitmap()
+            rep2.setColor(.blue, atX: 1, y: 1)
+            let png1 = try #require(rep1.representation(using: .png, properties: [:]))
+            let tiff2 = try #require(rep2.tiffRepresentation)
+            let expectedPng2 = try #require(NSBitmapImageRep(data: tiff2)?.representation(using: .png, properties: [:]))
+
+            let item1 = NSPasteboardItem()
+            #expect(item1.setData(png1, forType: .png))
+            let item2 = NSPasteboardItem()
+            #expect(item2.setData(tiff2, forType: .tiff))
+
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+            #expect(pasteboard.writeObjects([item1, item2]))
+
+            let urls = TerminalFileDrop.materializeImages(from: pasteboard)
+            #expect(urls.count == 2)
+            #expect(try Data(contentsOf: urls[0]) == png1)
+            #expect(try Data(contentsOf: urls[1]) == expectedPng2)
+
+            let text = try #require(TerminalFileDrop.dropText(from: pasteboard, dialect: .zsh))
+            let expected = (try urls.map { try #require(TerminalFileDrop.shellQuotedPath($0.path, dialect: .zsh)) })
+                .joined(separator: " ") + " "
+            #expect(text == expected)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 2)
+        }
+    }
+
+    @Test func cmdVRespectsKittyMode5522AndPrefersFileURLsOverImageData() async throws {
+        try await withTempImageDirectory { directory in
+            let rep = try makeSampleBitmap()
+            let pngData = try #require(rep.representation(using: .png, properties: [:]))
+
+            // Finding 1: Mode 5522 receives the Kitty clipboard paste event first when clipboard holds only an image.
+            let imagePasteboard = NSPasteboard.withUniqueName()
+            defer { imagePasteboard.releaseGlobally() }
+            imagePasteboard.setData(pngData, forType: .png)
+
+            var kittyOptions = TerminalOptions.default
+            kittyOptions.kittyClipboardPolicy = .all
+            let kittyTerminal = AppTerminalView(
+                frame: NSRect(x: 0, y: 0, width: 600, height: 400),
+                font: nil,
+                options: kittyOptions
+            )
+            kittyTerminal.selectionPasteboard = imagePasteboard
+            kittyTerminal.pastePasteboard = imagePasteboard
+            let kittyReceiver = PasteReceiver()
+            kittyReceiver.kittyCapabilities = .standard
+            kittyTerminal.terminalDelegate = kittyReceiver
+            kittyTerminal.refreshKittyClipboardCapabilities()
+            kittyTerminal.withTerminal {
+                $0.feed(text: "\u{1b}[?5522h")
+            }
+            kittyTerminal.paste(self)
+            try await waitUntil("mode 5522 paste event was not sent") {
+                !kittyReceiver.data.isEmpty
+            }
+            let sent = String(decoding: kittyReceiver.data, as: UTF8.self)
+            #expect(sent.contains("\u{1b}]5522;"))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+
+            // Finding 2 & Finder copy: File URL + bare filename text + image data (exact Finder Cmd+C layout)
+            // pastes the full file path on Cmd+V, NOT the bare filename and NOT a temp PNG.
+            let fileAndImage = NSPasteboard.withUniqueName()
+            defer { fileAndImage.releaseGlobally() }
+            let realURL = URL(fileURLWithPath: "/tmp/My folder/copied photo.png")
+            let finderItem = NSPasteboardItem()
+            #expect(finderItem.setString(realURL.absoluteString, forType: .fileURL))
+            #expect(finderItem.setString("copied photo.png", forType: .string))
+            #expect(finderItem.setData(pngData, forType: .png))
+            #expect(fileAndImage.writeObjects([finderItem]))
+
+            let local = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+            let inspector = StubProcessInspector()
+            inspector.paths[101] = "/bin/zsh"
+            local.fileDropShellResolver = TerminalShellResolver(processInspector: inspector)
+            local.selectionPasteboard = fileAndImage
+            local.pastePasteboard = fileAndImage
+            let localReceiver = PasteReceiver()
+            local.terminalDelegate = localReceiver
+            local.paste(self)
+            try await waitUntil("file URL paste was not delivered to local view") {
+                !localReceiver.data.isEmpty
+            }
+            #expect(String(decoding: localReceiver.data, as: UTF8.self) == "'/tmp/My folder/copied photo.png' ")
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+
+            // Multi-file Finder Cmd+C (two file URLs + newline-joined basenames) pastes both full paths.
+            let multiFinder = NSPasteboard.withUniqueName()
+            defer { multiFinder.releaseGlobally() }
+            let urlA = URL(fileURLWithPath: "/tmp/it's first.txt")
+            let urlB = URL(fileURLWithPath: "/tmp/second file.txt")
+            let itemA = NSPasteboardItem()
+            #expect(itemA.setString(urlA.absoluteString, forType: .fileURL))
+            #expect(itemA.setString("it's first.txt\nsecond file.txt", forType: .string))
+            let itemB = NSPasteboardItem()
+            #expect(itemB.setString(urlB.absoluteString, forType: .fileURL))
+            #expect(multiFinder.writeObjects([itemA, itemB]))
+            local.selectionPasteboard = multiFinder
+            local.pastePasteboard = multiFinder
+            localReceiver.data = Data()
+            local.paste(self)
+            try await waitUntil("multi-file Finder paste was not delivered") {
+                !localReceiver.data.isEmpty
+            }
+            #expect(String(decoding: localReceiver.data, as: UTF8.self) == "'/tmp/it'\\''s first.txt' '/tmp/second file.txt' ")
+
+            // Mode 5522 fallback: if mode 5522 was enabled but SwiftTerm cannot send an event
+            // (capabilities dropped before paste), Cmd+V falls back to pasting the temp PNG path.
+            kittyReceiver.kittyCapabilities = []
+            kittyReceiver.data = Data()
+            kittyTerminal.withTerminal {
+                $0.feed(text: "\u{1b}[?2004h")
+            }
+            kittyTerminal.fileDropShellResolver = TerminalShellResolver(processInspector: inspector)
+            kittyTerminal.paste(self)
+            try await waitUntil("fallback image paste was not delivered after mode 5522 disabled") {
+                !kittyReceiver.data.isEmpty
+            }
+            let fallbackURL = try #require(TerminalFileDrop.materializeImage(from: imagePasteboard))
+            let expectedFallback = "\u{1b}[200~"
+                + (try #require(TerminalFileDrop.shellQuotedPath(fallbackURL.path, dialect: .zsh)))
+                + " \u{1b}[201~"
+            #expect(String(decoding: kittyReceiver.data, as: UTF8.self) == expectedFallback)
+
+            let controller = TerminalSessionController(startsProcess: false)
+            controller.persistentShellPID = 202
+            let (server, session, persistent) = try await makeConnectedPersistentView(controller: controller)
+            defer {
+                session.close()
+                server.close()
+                controller.terminate()
+            }
+            inspector.paths[202] = "/opt/homebrew/bin/nu"
+            persistent.fileDropShellResolver = TerminalShellResolver(processInspector: inspector)
+            persistent.pastePasteboard = fileAndImage
+            var pastedTexts: [String] = []
+            persistent.fileDropPasteHandler = { pastedTexts.append($0) }
+            persistent.paste(self)
+            #expect(pastedTexts == ["\"/tmp/My folder/copied photo.png\" "])
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 1)
+        }
+    }
+
+    @Test func cmdVPasteHandlesClipboardImagesOnLocalAndPersistentPanesOnly() async throws {
+        try await withTempImageDirectory { directory in
+            let rep = try makeSampleBitmap()
+            let pngData = try #require(rep.representation(using: .png, properties: [:]))
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+            pasteboard.setData(pngData, forType: .png)
+
+            // 1. Standard local AppTerminalView
+            let local = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+            let inspector = StubProcessInspector()
+            inspector.paths[101] = "/bin/zsh"
+            local.fileDropShellResolver = TerminalShellResolver(processInspector: inspector)
+            local.selectionPasteboard = pasteboard
+            local.pastePasteboard = pasteboard
+            let receiver = PasteReceiver()
+            local.terminalDelegate = receiver
+            local.withTerminal {
+                $0.feed(text: "\u{1b}[?2004h")
+            }
+
+            let pasteItem = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+            #expect(local.validateUserInterfaceItem(pasteItem))
+            local.paste(self)
+            try await waitUntil("clipboard image paste was not delivered to local view") {
+                !receiver.data.isEmpty
+            }
+            let materialized = try #require(TerminalFileDrop.materializeImage(from: pasteboard))
+            let expectedLocal = "\u{1b}[200~"
+                + (try #require(TerminalFileDrop.shellQuotedPath(materialized.path, dialect: .zsh)))
+                + " \u{1b}[201~"
+            #expect(receiver.data == Data(expectedLocal.utf8))
+
+            // Text on pasteboard takes precedence over image data in pasteNonTextContent(from:).
+            let mixedPasteboard = NSPasteboard.withUniqueName()
+            defer { mixedPasteboard.releaseGlobally() }
+            mixedPasteboard.setString("plain text", forType: .string)
+            mixedPasteboard.setData(pngData, forType: .png)
+            #expect(!local.pasteNonTextContent(from: mixedPasteboard))
+
+            // 2. Local persistent RemoteTerminalView (connected)
+            let controller = TerminalSessionController(startsProcess: false)
+            controller.persistentShellPID = 202
+            let (server, session, persistent) = try await makeConnectedPersistentView(controller: controller)
+            persistent.pastePasteboard = pasteboard
+            defer {
+                session.close()
+                server.close()
+                controller.terminate()
+            }
+            inspector.paths[202] = "/opt/homebrew/bin/nu"
+            persistent.fileDropShellResolver = TerminalShellResolver(processInspector: inspector)
+            var pastedTexts: [String] = []
+            persistent.fileDropPasteHandler = { pastedTexts.append($0) }
+
+            #expect(persistent.validateMenuItem(pasteItem))
+            persistent.paste(self)
+            let expectedPersistent = try #require(TerminalFileDrop.shellQuotedPath(materialized.path, dialect: .nushell)) + " "
+            #expect(pastedTexts == [expectedPersistent])
+
+            // 3. Remote SSH pane rejects clipboard image paste and omits Paste from context menu.
+            persistent.remoteDestination = "user@example.com"
+            pastedTexts.removeAll()
+            #expect(!persistent.validateMenuItem(pasteItem))
+            persistent.paste(self)
+            #expect(pastedTexts.isEmpty)
+            let remoteMenu = persistent.makeContextMenu(pasteboard: pasteboard)
+            #expect(!remoteMenu.items.contains { $0.title == "Paste" })
+
+            // Local context menu includes Paste for image-only clipboard.
+            let localMenu = local.makeContextMenu(pasteboard: pasteboard)
+            #expect(localMenu.items.contains { $0.title == "Paste" })
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 1)
+        }
     }
 }
 
@@ -394,7 +954,9 @@ struct TerminalShellResolverTests {
 
 private final class StubProcessInspector: TerminalProcessInspecting {
     var group: pid_t? = 101
+    var ttyGroups: [pid_t: pid_t] = [:]
     var paths: [pid_t: String] = [101: "/bin/zsh"]
+    var childProcessIDs: Set<pid_t> = []
     var descriptors: [Int32] = []
     var processIDs: [pid_t] = []
 
@@ -403,10 +965,72 @@ private final class StubProcessInspector: TerminalProcessInspecting {
         return group
     }
 
+    func ttyForegroundProcessGroup(for processID: pid_t) -> pid_t? {
+        ttyGroups[processID]
+    }
+
     func executablePath(for processID: pid_t) -> String? {
         processIDs.append(processID)
         return paths[processID]
     }
+
+    func hasChildren(_ processID: pid_t) -> Bool {
+        childProcessIDs.contains(processID)
+    }
+}
+
+private final class DropTestSessionServer: @unchecked Sendable {
+    let channel: MessageChannel
+
+    init(socket: Int32) {
+        channel = MessageChannel(socket: socket)
+        channel.onMessage = { [weak self] envelope in
+            guard let self else {
+                return
+            }
+            if envelope.kind == .hello {
+                channel.send(
+                    HelloReplyMessage(
+                        version: SessionProtocol.version,
+                        build: "drop-test",
+                        capabilities: .helper,
+                        sessionID: "drop-test"
+                    ),
+                    requestID: envelope.requestID
+                )
+            }
+        }
+        channel.start()
+    }
+
+    func sendInfo(_ info: SessionInfoMessage) {
+        channel.queue.sync {
+            channel.send(info)
+        }
+    }
+
+    func close() {
+        channel.close()
+    }
+}
+
+@MainActor
+private func makeConnectedPersistentView(
+    controller: TerminalSessionController
+) async throws -> (DropTestSessionServer, RemoteSession, RemoteTerminalView) {
+    var fds: [Int32] = [0, 0]
+    guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else {
+        throw POSIXError(.EIO)
+    }
+    let server = DropTestSessionServer(socket: fds[1])
+    let session = RemoteSession(socket: fds[0], clientName: "drop-test", build: "test")
+    let view = RemoteTerminalView(session: session, font: .monospacedSystemFont(ofSize: 12, weight: .regular))
+    view.sessionController = controller
+    session.start(size: WireGridSize(columns: 80, rows: 24), focused: true)
+    try await waitUntil("persistent test session did not connect") {
+        session.state.connected
+    }
+    return (server, session, view)
 }
 
 private func executablePath(for dialect: TerminalShellDialect) -> String {
@@ -429,6 +1053,7 @@ private func executablePath(for dialect: TerminalShellDialect) -> String {
 @MainActor
 private final class PasteReceiver: TerminalViewDelegate {
     var data = Data()
+    var kittyCapabilities: KittyClipboardCapabilities = []
     weak var forwardTo: LocalProcessTerminalView?
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
         self.data.append(contentsOf: data)
@@ -439,6 +1064,9 @@ private final class PasteReceiver: TerminalViewDelegate {
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func scrolled(source: TerminalView, position: Double) {}
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+    func kittyClipboardCapabilities(source: TerminalView) -> KittyClipboardCapabilities {
+        kittyCapabilities
+    }
 }
 
 private func makeTemporaryDirectory() throws -> URL {

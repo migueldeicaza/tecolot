@@ -3429,6 +3429,28 @@ final class TerminalSessionContainerView: NSView {
         ])
         NSLayoutConstraint.activate(paddingConstraints)
         updatePaddingColor()
+        registerForDraggedTypes(TerminalFileDrop.draggedTypes)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        registerForDraggedTypes(TerminalFileDrop.draggedTypes)
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        terminal.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        terminal.draggingUpdated(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        terminal.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        terminal.performDragOperation(sender)
     }
 
     deinit {

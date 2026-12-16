@@ -27,6 +27,7 @@ enum TerminalShellDialect: CaseIterable, Sendable {
 /// Shell detection uses the leader. Icon selection uses `ForegroundJobSelector`.
 protocol TerminalProcessInspecting {
     func foregroundProcessGroup(for fileDescriptor: Int32) -> pid_t?
+    func ttyForegroundProcessGroup(for processID: pid_t) -> pid_t?
     func executablePath(for processID: pid_t) -> String?
     func processName(for processID: pid_t) -> String?
     func workingDirectory(for processID: pid_t) -> String?
@@ -36,6 +37,10 @@ protocol TerminalProcessInspecting {
 }
 
 extension TerminalProcessInspecting {
+    func ttyForegroundProcessGroup(for processID: pid_t) -> pid_t? {
+        nil
+    }
+
     func processName(for processID: pid_t) -> String? {
         nil
     }
@@ -69,6 +74,23 @@ struct SystemTerminalProcessInspector: TerminalProcessInspecting {
         }
         let processGroup = tcgetpgrp(fileDescriptor)
         return processGroup > 0 ? processGroup : nil
+    }
+
+    /// Reads the live controlling-terminal foreground process group (`e_tpgid`) of a local process via `sysctl`.
+    nonisolated func ttyForegroundProcessGroup(for processID: pid_t) -> pid_t? {
+        guard processID > 0 else {
+            return nil
+        }
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, processID]
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0,
+              size == MemoryLayout<kinfo_proc>.stride
+        else {
+            return nil
+        }
+        let group = info.kp_eproc.e_tpgid
+        return group > 0 ? group : nil
     }
 
     nonisolated func executablePath(for processID: pid_t) -> String? {
@@ -177,11 +199,22 @@ struct TerminalShellResolver {
             processGroup > 0 else {
             return .unknown
         }
-        let raw = processInspector.executablePath(for: processGroup) ?? processInspector.processName(for: processGroup)
+        return dialect(forProcessID: processGroup)
+    }
+
+    func dialect(forProcessID processID: pid_t, fallbackCommand: String? = nil) -> TerminalShellDialect {
+        let inspected = processID > 0
+            ? (processInspector.executablePath(for: processID) ?? processInspector.processName(for: processID))
+            : nil
+        let raw = (inspected?.isEmpty == false ? inspected : nil) ?? fallbackCommand
         guard let raw, !raw.isEmpty else {
             return .unknown
         }
-        switch ProcArgsParser.normalizedCommandName(raw) {
+        return Self.dialect(forCommand: raw)
+    }
+
+    static func dialect(forCommand command: String) -> TerminalShellDialect {
+        switch ProcArgsParser.normalizedCommandName(command) {
         case "bash":
             return .bash
         case "zsh":

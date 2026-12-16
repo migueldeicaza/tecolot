@@ -143,26 +143,106 @@ final class AppTerminalView: LocalProcessTerminalView, TerminalContextMenuAction
         sessionController?.noteLocalProcessActivity()
     }
 
+    private struct PasteProbeState {
+        var active = false
+        var kittyEventSent = false
+    }
+
+    nonisolated private static let emptyBracketedPasteBytes =
+        EscapeSequences.bracketedPasteStart + EscapeSequences.bracketedPasteEnd
+    nonisolated private static let kittyPasteEventPrefix = Array("\u{1b}]5522;".utf8)
+
+    nonisolated private let pasteProbe = OSAllocatedUnfairLock(initialState: PasteProbeState())
+
+    /// The pasteboard checked by `paste(_:)` and menu validation. Tests can override this.
+    var pastePasteboard: NSPasteboard = .general
+
     override func paste(_ sender: Any) {
+        let hasFileURLs = TerminalFileDrop.hasFileURLs(in: pastePasteboard)
+        let hasText = pastePasteboard.string(forType: .string)?.isEmpty == false
+        let shouldInterceptNonKittyPaste = hasFileURLs || (!hasText && TerminalFileDrop.hasImageData(in: pastePasteboard))
+        guard shouldInterceptNonKittyPaste else {
+            super.paste(sender)
+            sessionController?.noteLocalProcessActivity()
+            return
+        }
+
+        // Let SwiftTerm's mode 5522 Kitty clipboard paste event run first. If mode 5522
+        // does not emit an OSC 5522 paste event, suppress SwiftTerm's text fallback
+        // (empty string or Finder's bare filename string) and paste full file/image paths.
+        pasteProbe.withLock {
+            $0 = PasteProbeState(active: true, kittyEventSent: false)
+        }
         super.paste(sender)
+        let kittyEventSent = pasteProbe.withLock { state -> Bool in
+            let sent = state.kittyEventSent
+            state = PasteProbeState()
+            return sent
+        }
+        if kittyEventSent {
+            sessionController?.noteLocalProcessActivity()
+            return
+        }
+        if !pasteNonTextContent(from: pastePasteboard) {
+            sessionController?.noteLocalProcessActivity()
+        }
+    }
+
+    nonisolated override func send(source: Terminal, data: ArraySlice<UInt8>) {
+        if Thread.isMainThread {
+            let suppress = pasteProbe.withLock { state -> Bool in
+                guard state.active else {
+                    return false
+                }
+                if data.isEmpty || data.elementsEqual(Self.emptyBracketedPasteBytes) {
+                    return true
+                }
+                if source.kittyPasteEventsEnabled && data.starts(with: Self.kittyPasteEventPrefix) {
+                    state.kittyEventSent = true
+                    return false
+                }
+                return true
+            }
+            if suppress {
+                return
+            }
+        }
+        super.send(source: source, data: data)
+    }
+
+    @discardableResult
+    func pasteNonTextContent(from pasteboard: NSPasteboard) -> Bool {
+        let dialect = fileDropShellResolver.dialect(for: process?.childfd)
+        if TerminalFileDrop.hasFileURLs(in: pasteboard) {
+            guard let text = TerminalFileDrop.text(from: pasteboard, dialect: dialect) else {
+                return false
+            }
+            pasteText(text)
+            sessionController?.noteLocalProcessActivity()
+            return true
+        }
+        if let text = pasteboard.string(forType: .string), !text.isEmpty {
+            return false
+        }
+        guard TerminalFileDrop.hasImageData(in: pasteboard),
+              let text = TerminalFileDrop.imageText(from: pasteboard, dialect: dialect)
+        else {
+            return false
+        }
+        pasteText(text)
         sessionController?.noteLocalProcessActivity()
+        return true
     }
     var fileDropShellResolver = TerminalShellResolver()
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         sessionController?.surfaceDidMoveToWindow()
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes(TerminalFileDrop.draggedTypes)
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        guard
-            sender.draggingSourceOperationMask.contains(.copy),
-            TerminalFileDrop.hasFileURLs(in: sender.draggingPasteboard)
-        else {
-            return []
-        }
-        return .copy
+        TerminalFileDrop.dragOperation(for: sender)
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
@@ -170,11 +250,11 @@ final class AppTerminalView: LocalProcessTerminalView, TerminalContextMenuAction
     }
 
     override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        draggingEntered(sender) == .copy
+        !draggingEntered(sender).isEmpty
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        guard sender.draggingSourceOperationMask.contains(.copy) else {
+        guard !draggingEntered(sender).isEmpty else {
             return false
         }
         return insertDroppedFiles(from: sender.draggingPasteboard)
@@ -182,11 +262,11 @@ final class AppTerminalView: LocalProcessTerminalView, TerminalContextMenuAction
 
     @discardableResult
     func insertDroppedFiles(from pasteboard: NSPasteboard) -> Bool {
-        guard TerminalFileDrop.hasFileURLs(in: pasteboard) else {
+        guard TerminalFileDrop.canAcceptDrop(from: pasteboard) else {
             return false
         }
         let dialect = fileDropShellResolver.dialect(for: process?.childfd)
-        guard let text = TerminalFileDrop.text(from: pasteboard, dialect: dialect) else {
+        guard let text = TerminalFileDrop.dropText(from: pasteboard, dialect: dialect) else {
             return false
         }
         if window?.makeFirstResponder(self) == true {
@@ -255,6 +335,11 @@ final class AppTerminalView: LocalProcessTerminalView, TerminalContextMenuAction
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         switch item.action {
+        case #selector(paste(_:)):
+            if TerminalFileDrop.canAcceptDrop(from: pastePasteboard) {
+                return true
+            }
+            return super.validateUserInterfaceItem(item)
         case #selector(splitRight(_:)), #selector(splitLeft(_:)),
              #selector(splitDown(_:)), #selector(splitUp(_:)):
             return sessionController?.workspace != nil
@@ -327,7 +412,8 @@ enum TerminalContextMenu {
     @MainActor
     static func make(
         target: NSResponder & TerminalContextMenuActions, hasSelection: Bool,
-        pasteboard: NSPasteboard
+        pasteboard: NSPasteboard,
+        allowsDroppedPaste: Bool = true
     ) -> NSMenu {
         let menu = NSMenu()
         // AppKit adds system menu items, including Auto Fill.
@@ -340,7 +426,9 @@ enum TerminalContextMenu {
         if hasSelection {
             menu.addItem(item("Copy", #selector(NSText.copy(_:))))
         }
-        if let text = pasteboard.string(forType: .string), !text.isEmpty {
+        let hasTextPaste = pasteboard.string(forType: .string)?.isEmpty == false
+        let hasDroppedPaste = allowsDroppedPaste && TerminalFileDrop.canAcceptDrop(from: pasteboard)
+        if hasTextPaste || hasDroppedPaste {
             menu.addItem(item("Paste", #selector(NSText.paste(_:))))
         }
         if !menu.items.isEmpty {
