@@ -290,6 +290,14 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
         }
     }
 
+    func cycleTab(_ offset: Int) {
+        if sidebarPreferences.style == .above {
+            manager.cycleTab(offset, in: group)
+        } else {
+            manager.cycleTabAcrossGroups(offset, from: self, filter: sidebar.filter.stringValue)
+        }
+    }
+
     func show(_ group: TerminalTabGroup) {
         self.group = group
         refresh()

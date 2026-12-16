@@ -134,8 +134,6 @@ struct GroupWindowCommands: Commands {
         }
     }
     private func cycle(_ offset: Int) {
-        if let owner {
-            TerminalWindowManager.shared.cycleTab(offset, in: owner.group)
-        }
+        owner?.cycleTab(offset)
     }
 }

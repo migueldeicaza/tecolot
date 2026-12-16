@@ -554,6 +554,316 @@ struct SidebarTests {
         let roundTrip = try RestoreStateMigrator().decode(RestoreStateMigrator().encodeCurrent(state), from: 2)
         #expect(roundTrip.groups.first?.isCollapsed == true)
     }
+
+    @Test func cycleTabAcrossGroupsSkipsCollapsedAndDormantGroups() throws {
+        let manager = manager()
+        defer { stop(manager) }
+
+        let first = manager.newGroup(tab: live("A1"))
+        let a2 = live("A2")
+        manager.addTab(a2, to: first)
+        manager.select(first.tabs[0], in: first)
+        let owner = try #require(manager.openWindow(group: first) as? SidebarModelWindow)
+
+        let collapsed = manager.newGroup(tab: live("Collapsed1"))
+        manager.setCollapsed(true, group: collapsed)
+
+        let saved = manager.newGroup(tab: dormant("Dormant1"))
+
+        let second = manager.newGroup(tab: live("B1"))
+        let b2 = live("B2")
+        manager.addTab(b2, to: second)
+        manager.select(second.tabs[0], in: second)
+
+        let elsewhereGroup = manager.newGroup(tab: live("C1"))
+        let elsewhere = try #require(manager.openWindow(group: elsewhereGroup) as? SidebarModelWindow)
+
+        // Forward: A1 -> A2 -> (skip collapsed & dormant) -> B1 -> B2 -> C1 (activates other window) -> wraps to A1
+        manager.cycleTabAcrossGroups(1, from: owner)
+        #expect(owner.group === first)
+        #expect(first.selection == a2.id)
+
+        manager.cycleTabAcrossGroups(1, from: owner)
+        #expect(owner.group === second)
+        #expect(second.selection == second.tabs[0].id)
+        #expect(saved.tabs[0].isDormant)
+
+        manager.cycleTabAcrossGroups(1, from: owner)
+        #expect(owner.group === second)
+        #expect(second.selection == b2.id)
+
+        let beforeActivations = elsewhere.activations
+        manager.cycleTabAcrossGroups(1, from: owner)
+        #expect(elsewhere.activations == beforeActivations + 1)
+        #expect(elsewhereGroup.selection == elsewhereGroup.tabs[0].id)
+        #expect(owner.group === second)
+
+        // Continuing from the second window wraps to A1 (which is currently in background, so it mounts in `elsewhere`).
+        manager.cycleTabAcrossGroups(1, from: elsewhere)
+        #expect(elsewhere.group === first)
+        #expect(first.selection == first.tabs[0].id)
+
+        // Backward from A1 wraps to C1 (now in background) -> B2 -> B1 -> A2 -> A1.
+        manager.cycleTabAcrossGroups(-1, from: elsewhere)
+        #expect(elsewhere.group === elsewhereGroup)
+        #expect(elsewhereGroup.selection == elsewhereGroup.tabs[0].id)
+
+        manager.cycleTabAcrossGroups(-1, from: elsewhere)
+        #expect(owner.group === second)
+        #expect(second.selection == b2.id)
+        #expect(saved.tabs[0].isDormant)
+    }
+
+    @Test func cycleTabAcrossGroupsIncludesCollapsedCurrentGroupAndSkipsOthers() throws {
+        let manager = manager()
+        defer { stop(manager) }
+
+        let before = manager.newGroup(tab: live("Before1"))
+        let before2 = live("Before2")
+        manager.addTab(before2, to: before)
+
+        let current = manager.newGroup(tab: live("Current1"))
+        let current2 = live("Current2")
+        manager.addTab(current2, to: current)
+        manager.select(current.tabs[0], in: current)
+        let owner = try #require(manager.openWindow(group: current) as? SidebarModelWindow)
+
+        let otherCollapsed = manager.newGroup(tab: live("OtherCollapsed"))
+        manager.setCollapsed(true, group: otherCollapsed)
+        let saved = manager.newGroup(tab: dormant("Dormant"))
+        let after = manager.newGroup(tab: live("After1"))
+
+        manager.setCollapsed(true, group: current)
+
+        // Collapsed current group still cycles through its own live tabs, then crosses into the next expanded group.
+        manager.cycleTabAcrossGroups(1, from: owner)
+        #expect(owner.group === current)
+        #expect(current.selection == current2.id)
+
+        manager.cycleTabAcrossGroups(1, from: owner)
+        #expect(owner.group === after)
+        #expect(after.selection == after.tabs[0].id)
+        #expect(saved.tabs[0].isDormant)
+
+        // Return to the collapsed group (on Current1) and step backward -> lands on Before2.
+        manager.select(current.tabs[0], in: current)
+        manager.show(current, in: owner)
+        manager.cycleTabAcrossGroups(-1, from: owner)
+        #expect(owner.group === before)
+        #expect(before.selection == before2.id)
+
+        // Even when every group is collapsed (e.g. after restore), cycling still works within the window's own group.
+        manager.setCollapsed(true, group: before)
+        manager.setCollapsed(true, group: after)
+        manager.cycleTabAcrossGroups(1, from: owner)
+        #expect(owner.group === before)
+        #expect(before.selection == before.tabs[0].id)
+        #expect(saved.tabs[0].isDormant)
+
+        // A dormant-only window skips to nothing when all other groups are collapsed, and never wakes dormant tabs.
+        let dormantOwner = try #require(manager.openWindow(group: saved, startsGroup: false) as? SidebarModelWindow)
+        manager.cycleTabAcrossGroups(1, from: dormantOwner)
+        #expect(dormantOwner.group === saved)
+        #expect(saved.tabs[0].isDormant)
+    }
+
+    @Test func cycleTabAcrossGroupsFromDormantSelectedTabStaysInCurrentGroup() throws {
+        let manager = manager()
+        defer { stop(manager) }
+
+        let before = manager.newGroup(tab: live("Before1"))
+        let current = manager.newGroup(tab: live("Live0"))
+        let live0 = current.tabs[0]
+        let live2 = live("Live2")
+        let dormantMid = dormant("DormantMid")
+        current.tabs = [live0, dormantMid, live2]
+        current.selection = dormantMid.id
+        let owner = try #require(manager.openWindow(group: current, startsGroup: false) as? SidebarModelWindow)
+        let otherSaved = manager.newGroup(tab: dormant("OtherDormant"))
+        let after = manager.newGroup(tab: live("After1"))
+
+        // Forward from a dormant selected tab goes to the next live tab in the same group and keeps the dormant tab asleep.
+        manager.cycleTabAcrossGroups(1, from: owner)
+        #expect(owner.group === current)
+        #expect(current.selection == live2.id)
+        #expect(dormantMid.isDormant)
+        #expect(otherSaved.tabs[0].isDormant)
+
+        // Backward from the dormant selected tab goes to the previous live tab in the same group without waking it.
+        current.selection = dormantMid.id
+        manager.cycleTabAcrossGroups(-1, from: owner)
+        #expect(owner.group === current)
+        #expect(current.selection == live0.id)
+        #expect(dormantMid.isDormant)
+        #expect(otherSaved.tabs[0].isDormant)
+
+        // Cycling between live tabs across a dormant sibling in the same group also keeps the dormant sibling asleep.
+        manager.cycleTabAcrossGroups(1, from: owner)
+        #expect(owner.group === current)
+        #expect(current.selection == live2.id)
+        #expect(dormantMid.isDormant)
+
+        // When the dormant selected tab is last in the group, backward stays in the group while forward crosses to the next group.
+        current.tabs = [live0, live2, dormantMid]
+        current.selection = dormantMid.id
+        manager.cycleTabAcrossGroups(-1, from: owner)
+        #expect(owner.group === current)
+        #expect(current.selection == live2.id)
+        #expect(dormantMid.isDormant)
+
+        current.selection = dormantMid.id
+        manager.cycleTabAcrossGroups(1, from: owner)
+        #expect(owner.group === after)
+        #expect(after.selection == after.tabs[0].id)
+        #expect(dormantMid.isDormant)
+        #expect(otherSaved.tabs[0].isDormant)
+
+        // When the dormant selected tab is first in the group, forward stays in the group while backward crosses to the previous group.
+        manager.show(current, in: owner, startsGroup: false)
+        current.tabs = [dormantMid, live0, live2]
+        current.selection = dormantMid.id
+        manager.cycleTabAcrossGroups(1, from: owner)
+        #expect(owner.group === current)
+        #expect(current.selection == live0.id)
+        #expect(dormantMid.isDormant)
+
+        current.selection = dormantMid.id
+        manager.cycleTabAcrossGroups(-1, from: owner)
+        #expect(owner.group === before)
+        #expect(before.selection == before.tabs[0].id)
+        #expect(dormantMid.isDormant)
+        #expect(otherSaved.tabs[0].isDormant)
+    }
+
+    @Test func cycleTabAcrossGroupsKeepsDormantSiblingsAsleepInMixedDestinationGroups() throws {
+        let manager = manager()
+        defer { stop(manager) }
+
+        let first = manager.newGroup(tab: live("First"))
+        let owner = try #require(manager.openWindow(group: first) as? SidebarModelWindow)
+
+        // Saved background group with a live tab added: cycling into it must not wake the dormant sibling.
+        let mixedBackgroundSaved = dormant("MixedBgDormant")
+        let mixedBackground = manager.newGroup(tab: mixedBackgroundSaved)
+        let mixedBackgroundLive = live("MixedBgLive")
+        manager.addTab(mixedBackgroundLive, to: mixedBackground)
+        #expect(mixedBackgroundSaved.isDormant)
+
+        // Mixed group already open in another window (startsGroup: false): cycling into it must not wake its dormant sibling.
+        let mixedElsewhereSaved = dormant("MixedOtherDormant")
+        let mixedElsewhereLive = live("MixedOtherLive")
+        let mixedElsewhere = manager.newGroup(tab: mixedElsewhereLive)
+        mixedElsewhere.tabs.insert(mixedElsewhereSaved, at: 0)
+        let elsewhere = try #require(manager.openWindow(group: mixedElsewhere, startsGroup: false) as? SidebarModelWindow)
+        #expect(mixedElsewhereSaved.isDormant)
+
+        // Cycle: First -> MixedBgLive -> MixedOtherLive -> wraps back to First.
+        manager.cycleTabAcrossGroups(1, from: owner)
+        #expect(owner.group === mixedBackground)
+        #expect(mixedBackground.selection == mixedBackgroundLive.id)
+        #expect(mixedBackgroundSaved.isDormant)
+
+        let beforeActivations = elsewhere.activations
+        manager.cycleTabAcrossGroups(1, from: owner)
+        #expect(elsewhere.activations == beforeActivations + 1)
+        #expect(mixedElsewhere.selection == mixedElsewhereLive.id)
+        #expect(mixedElsewhereSaved.isDormant)
+        #expect(mixedBackgroundSaved.isDormant)
+
+        // Subsequent cycle from `elsewhere` wraps to First without ever visiting or waking either dormant tab.
+        manager.cycleTabAcrossGroups(1, from: elsewhere)
+        #expect(elsewhere.group === first)
+        #expect(first.selection == first.tabs[0].id)
+        #expect(mixedBackgroundSaved.isDormant)
+        #expect(mixedElsewhereSaved.isDormant)
+    }
+
+    @Test func windowControllerCycleTabFollowsSidebarStyleCollapseAndFilter() throws {
+        let suite = "SidebarCycleTab-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let manager = TerminalWindowManager(registry: TerminalSessionRegistry())
+        manager.makeWindow = {
+            TerminalWindowController(group: $0, manager: manager, defaults: defaults)
+        }
+        defer { stop(manager) }
+
+        let first = manager.newGroup(tab: live("First"))
+        let savedSibling = dormant("Saved in Second")
+        let second = manager.newGroup(tab: savedSibling)
+        let secondLive = live("Second")
+        manager.addTab(secondLive, to: second)
+        let saved = manager.newGroup(tab: dormant("Saved"))
+        let owner = try #require(manager.openWindow(group: first) as? TerminalWindowController)
+
+        // Above style loops within the current group only.
+        SidebarPreferences.setStyle(.above, defaults: defaults)
+        owner.refreshSidebarPreferences()
+        owner.cycleTab(1)
+        #expect(owner.group === first)
+
+        // Both sidebar styles must keep the saved tab dormant when the window shows the group.
+        for style in [SidebarPreferences.Style.left, .right] {
+            SidebarPreferences.setStyle(style, defaults: defaults)
+            owner.refreshSidebarPreferences()
+            owner.cycleTab(1)
+            #expect(owner.group === second)
+            #expect(second.selectedTab === secondLive)
+            #expect(savedSibling.isDormant)
+            #expect(saved.tabs[0].isDormant)
+            owner.cycleTab(-1)
+            #expect(owner.group === first)
+            #expect(savedSibling.isDormant)
+        }
+
+        // Collapsing the window's own group still allows cycling its live tabs and shows palette cycling commands.
+        let first2 = live("First Target")
+        manager.addTab(first2, to: first)
+        manager.select(first.tabs[0], in: first)
+        let second2 = live("Second Target")
+        manager.addTab(second2, to: second)
+        manager.setCollapsed(true, group: first)
+        manager.setCollapsed(true, group: second)
+
+        let catalog = CommandPaletteCatalog(owner: owner, manager: manager, defaults: defaults)
+        let collapsedCommandIDs = Set(catalog.commandRows().map(\.id))
+        #expect(collapsedCommandIDs.contains("cmd.tab.previous"))
+        #expect(collapsedCommandIDs.contains("cmd.tab.next"))
+
+        owner.cycleTab(1)
+        #expect(owner.group === first)
+        #expect(first.selection == first2.id)
+
+        // Active sidebar filter restricts cycling to matching tabs (agreeing with Cmd-1…9).
+        manager.setCollapsed(false, group: first)
+        manager.setCollapsed(false, group: second)
+        manager.select(first.tabs[0], in: first)
+        owner.sidebar.filter.stringValue = "Target"
+        owner.sidebar.reload()
+
+        owner.cycleTab(1)
+        #expect(owner.group === first)
+        #expect(first.selection == first2.id)
+
+        owner.cycleTab(1)
+        #expect(owner.group === second)
+        #expect(second.selection == second2.id)
+
+        owner.cycleTab(1)
+        #expect(owner.group === first)
+        #expect(first.selection == first2.id)
+
+        // Narrowing the filter to only the active tab disables palette cycling and makes cycleTab a no-op.
+        owner.sidebar.filter.stringValue = "First Target"
+        owner.sidebar.reload()
+        let singleMatchIDs = Set(catalog.commandRows().map(\.id))
+        #expect(!singleMatchIDs.contains("cmd.tab.previous"))
+        #expect(!singleMatchIDs.contains("cmd.tab.next"))
+        owner.cycleTab(1)
+        #expect(owner.group === first)
+        #expect(first.selection == first2.id)
+    }
 }
 
 @MainActor

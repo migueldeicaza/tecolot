@@ -259,7 +259,7 @@ final class TerminalWindowManager {
 
     /// Refuses a second view; navigation is responsible for activating its owner.
     @discardableResult
-    func show(_ group: TerminalTabGroup, in window: any TerminalGroupWindow) -> Bool {
+    func show(_ group: TerminalTabGroup, in window: any TerminalGroupWindow, startsGroup: Bool = true) -> Bool {
         if group.isQuickTerminal {
             onReleaseQuickTerminalToRegularWindow?()
         }
@@ -275,7 +275,9 @@ final class TerminalWindowManager {
             }) ?? true else {
             return false
         }
-        start(group)
+        if startsGroup {
+            start(group)
+        }
         windowGroups[window.id] = group.id
         group.lastShownAt = Date()
         mount(group, in: window)
@@ -283,7 +285,12 @@ final class TerminalWindowManager {
         return true
     }
 
-    func navigate(to group: TerminalTabGroup, tab: TerminalTab? = nil, in preferred: (any TerminalGroupWindow)? = nil) {
+    func navigate(
+        to group: TerminalTabGroup,
+        tab: TerminalTab? = nil,
+        in preferred: (any TerminalGroupWindow)? = nil,
+        startsGroup: Bool = true
+    ) {
         if group.isQuickTerminal {
             onReleaseQuickTerminalToRegularWindow?()
         }
@@ -294,14 +301,16 @@ final class TerminalWindowManager {
             group.selection = tab.id
         }
         if let owner = window(showing: group) {
-            start(group)
+            if startsGroup {
+                start(group)
+            }
             group.lastShownAt = Date()
             mount(group, in: owner)
             owner.activate()
-        } else if let preferred, show(group, in: preferred) {
+        } else if let preferred, show(group, in: preferred, startsGroup: startsGroup) {
             preferred.activate()
         } else {
-            openWindow(group: group)?.activate()
+            openWindow(group: group, startsGroup: startsGroup)?.activate()
         }
         changed()
     }
@@ -344,7 +353,7 @@ final class TerminalWindowManager {
         changed()
     }
 
-    func select(_ tab: TerminalTab, in group: TerminalTabGroup) {
+    func select(_ tab: TerminalTab, in group: TerminalTabGroup, startsGroup: Bool = true) {
         guard
             group.tabs.contains(where: {
                 $0 === tab
@@ -352,7 +361,7 @@ final class TerminalWindowManager {
             return
         }
         group.selection = tab.id
-        let startsTabs = window(showing: group) != nil && group.tabs.contains(where: \.isDormant)
+        let startsTabs = startsGroup && window(showing: group) != nil && group.tabs.contains(where: \.isDormant)
         if startsTabs {
             start(group)
             changed()
@@ -377,6 +386,71 @@ final class TerminalWindowManager {
             $0.id == group.selection
         } ?? 0
         selectTab(at: (index + offset + group.tabs.count) % group.tabs.count, in: group)
+    }
+
+    /// Tabs in sidebar order from the filtered `SidebarModel`, skipping collapsed
+    /// and dormant groups while keeping live tabs in `current` so cycling still
+    /// works when the window's own group is collapsed.
+    func sidebarNavigableTabs(
+        current: TerminalTabGroup,
+        filter: String = ""
+    ) -> [(group: TerminalTabGroup, tab: TerminalTab)] {
+        SidebarModel(manager: self, current: current, filter: filter).sections
+            .filter { section in
+                (section.group === current || !section.group.isCollapsed) && section.kind != .dormant
+            }
+            .flatMap { section in
+                section.tabs.filter { !$0.isDormant }.map { (section.group, $0) }
+            }
+    }
+
+    /// Cycles across tabs in filtered sidebar order, skipping other collapsed
+    /// groups and all dormant tabs/groups.
+    func cycleTabAcrossGroups(_ offset: Int, from window: any TerminalGroupWindow, filter: String = "") {
+        guard offset != 0 else {
+            return
+        }
+        let currentGroup = window.group
+        let navigable = sidebarNavigableTabs(current: currentGroup, filter: filter)
+        guard !navigable.isEmpty else {
+            return
+        }
+        let currentTab = currentGroup.selectedTab
+        let target: (group: TerminalTabGroup, tab: TerminalTab)
+        if let index = navigable.firstIndex(where: { $0.group === currentGroup && $0.tab === currentTab }) {
+            let nextIndex = ((index + offset) % navigable.count + navigable.count) % navigable.count
+            target = navigable[nextIndex]
+        } else {
+            let groupIndexByID = Dictionary(uniqueKeysWithValues: groups.enumerated().map { ($0.element.id, $0.offset) })
+            let currentGroupIndex = groupIndexByID[currentGroup.id] ?? 0
+            let currentTabIndex = currentTab.flatMap { tab in
+                currentGroup.tabs.firstIndex { $0 === tab }
+            } ?? 0
+            let currentPosition = (currentGroupIndex, currentTabIndex)
+            let position: ((group: TerminalTabGroup, tab: TerminalTab)) -> (Int, Int) = { entry in
+                let groupIndex = groupIndexByID[entry.group.id] ?? 0
+                let tabIndex = entry.group.tabs.firstIndex { $0 === entry.tab } ?? 0
+                return (groupIndex, tabIndex)
+            }
+            let anchorIndex: Int
+            if offset > 0 {
+                anchorIndex = navigable.firstIndex { position($0) > currentPosition } ?? 0
+            } else {
+                anchorIndex = navigable.lastIndex { position($0) < currentPosition } ?? (navigable.count - 1)
+            }
+            let step = offset > 0 ? offset - 1 : offset + 1
+            let nextIndex = ((anchorIndex + step) % navigable.count + navigable.count) % navigable.count
+            target = navigable[nextIndex]
+        }
+        guard target.group !== currentGroup || target.tab !== currentTab else {
+            return
+        }
+        if target.group === currentGroup {
+            select(target.tab, in: target.group, startsGroup: false)
+        } else {
+            navigate(to: target.group, tab: target.tab, in: window, startsGroup: false)
+            target.tab.loadedWorkspace?.focusedController?.requestFocus()
+        }
     }
 
     func cycleGroup(_ offset: Int, from window: any TerminalGroupWindow) {

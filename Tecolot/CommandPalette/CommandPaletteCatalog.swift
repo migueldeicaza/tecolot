@@ -193,6 +193,14 @@ final class CommandPaletteCatalog {
         let activePane = context.activePane
         let isFullScreen = owner?.window?.styleMask.contains(.fullScreen) == true
         let hasMultipleTabs = (activeGroup?.tabs.count ?? 0) > 1
+        let canCycleTabs: Bool = if let owner, owner.sidebarPreferences.style != .above {
+            manager.sidebarNavigableTabs(
+                current: owner.group,
+                filter: owner.sidebar.filter.stringValue
+            ).contains { $0.group !== activeGroup || $0.tab !== activeTab }
+        } else {
+            hasMultipleTabs
+        }
         let hasMultipleGroups = manager.groups.count > 1
 
         var rows: [PaletteRow] = []
@@ -367,14 +375,16 @@ final class CommandPaletteCatalog {
             return .dismiss(restoreFocus: false)
         })
 
-        if hasMultipleTabs {
+        if canCycleTabs {
             rows.append(PaletteRow(
                 id: "cmd.tab.previous",
                 section: nil,
                 style: .standard(title: "Show Previous Tab", accessory: shortcutAccessory(.selectPreviousTab)),
                 keywords: ["switch", "cycle", "left"]
-            ) { [weak activeGroup] in
-                if let activeGroup {
+            ) { [weak owner, weak activeGroup] in
+                if let owner {
+                    owner.cycleTab(-1)
+                } else if let activeGroup {
                     manager.cycleTab(-1, in: activeGroup)
                 }
                 return .dismiss(restoreFocus: false)
@@ -385,13 +395,17 @@ final class CommandPaletteCatalog {
                 section: nil,
                 style: .standard(title: "Show Next Tab", accessory: shortcutAccessory(.selectNextTab)),
                 keywords: ["switch", "cycle", "right"]
-            ) { [weak activeGroup] in
-                if let activeGroup {
+            ) { [weak owner, weak activeGroup] in
+                if let owner {
+                    owner.cycleTab(1)
+                } else if let activeGroup {
                     manager.cycleTab(1, in: activeGroup)
                 }
                 return .dismiss(restoreFocus: false)
             })
+        }
 
+        if hasMultipleTabs {
             rows.append(PaletteRow(
                 id: "cmd.tab.moveToNewWindow",
                 section: nil,
