@@ -162,6 +162,12 @@ final class TerminalPaneWorkspace {
     @ObservationIgnored private let startsProcesses: Bool
     @ObservationIgnored weak var hostView: TerminalPaneHostView?
     @ObservationIgnored weak var windowManager: TerminalWindowManager?
+    /// Standalone host hooks used when this workspace is hosted outside a
+    /// `TerminalWindowController` (for example, in the Quick Terminal panel).
+    @ObservationIgnored var onCloseLastPane: (() -> Void)?
+    @ObservationIgnored var onRequestCloseLastPane: (() -> Void)?
+    @ObservationIgnored var onReveal: ((TerminalSessionController) -> Void)?
+    @ObservationIgnored var isStandaloneVisible: (() -> Bool)?
     /// The host reads and clears this value when it rebuilds the views.
     @ObservationIgnored var pendingTransition: TerminalPaneTransition?
     /// The host sets this value from SwiftUI. The title bar also reads it.
@@ -463,6 +469,9 @@ final class TerminalPaneWorkspace {
     /// Visible headers and tab icons need fresh jobs, including zoom-hidden panes
     /// and live tabs in background groups whose rows are visible in another window's sidebar.
     var needsProcessInspection: Bool {
+        if let isStandaloneVisible, owningTab == nil || owningTab?.group?.isQuickTerminal == true {
+            return isStandaloneVisible() && hostView?.cardsEnabled == true && hostView?.showsPaneHeaders == true
+        }
         guard !NSApp.isHidden, let tab = owningTab, let group = tab.group, let manager = windowManager else {
             return false
         }

@@ -69,14 +69,14 @@ struct Round17ReviewTests {
         #expect(registry.controller(showingPersistentSession: "owned", destination: "test-host") === found)
     }
 
-    @Test func soleTabTearOffDoesNotCloseOrStartAnyGroup() {
+    @Test func soleTabTearOffDoesNotCloseOrStartAnyGroup() throws {
         let (manager, _) = fixture()
         defer { stop(manager) }
         let background = manager.newGroup(tab: dormant())
         background.lastShownAt = Date()
         let only = TerminalTab(startsProcesses: false)
         let source = manager.newGroup(tab: only)
-        let owner = manager.openWindow(group: source)
+        let owner = try #require(manager.openWindow(group: source))
         #expect(manager.moveToNewWindow(only, from: source) == nil)
         #expect(manager.groups.count == 2 && manager.windows.count == 1)
         #expect(owner.group === source && source.tabs.first === only)
@@ -99,9 +99,9 @@ struct Round17ReviewTests {
         let (manager, _) = fixture()
         defer { stop(manager) }
         let a = manager.newGroup(tab: dormant())
-        let first = manager.openWindow(group: a, startsGroup: false)
+        let first = try #require(manager.openWindow(group: a, startsGroup: false))
         let b = manager.newGroup(tab: dormant())
-        let second = manager.openWindow(group: b, startsGroup: false)
+        let second = try #require(manager.openWindow(group: b, startsGroup: false))
         if operation == "tearOff" {
             manager.addTab(dormant(), to: a)
         }

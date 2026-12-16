@@ -111,7 +111,10 @@ enum WindowOpener {
             $0
         } + NSApp.orderedWindows)
         return candidates.first {
-            ($0.windowController as? TerminalWindowController)?.isManaged == true
+            guard !($0 is QuickTerminalPanel) else {
+                return false
+            }
+            return ($0.windowController as? TerminalWindowController)?.isManaged == true
                 || TerminalSessionRegistry.shared.controller(for: $0) != nil
         }
     }

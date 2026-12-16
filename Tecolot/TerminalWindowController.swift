@@ -50,6 +50,13 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
         label.font = .systemFont(ofSize: NSFont.systemFontSize)
         return label
     }()
+    private let quickTerminalBorrowedMessage: NSTextField = {
+        let label = NSTextField(wrappingLabelWithString: "Shown in Quick Terminal")
+        label.alignment = .center
+        label.textColor = .secondaryLabelColor
+        label.font = .systemFont(ofSize: NSFont.systemFontSize)
+        return label
+    }()
     private lazy var startGroupButton: NSButton = {
         let button = NSButton(title: "Start Group", target: self, action: #selector(startDormantGroup))
         button.bezelStyle = .rounded
@@ -299,8 +306,17 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
     }
 
     private func refresh() {
+        let borrowedTabID = manager.borrowedQuickTerminalTabID
         let tabs = group.tabs.filter {
-            !$0.isDormant
+            !$0.isDormant && $0.id != borrowedTabID
+        }
+        let selectedIsBorrowed = borrowedTabID != nil && group.selectedTab?.id == borrowedTabID
+        if selectedIsBorrowed {
+            if quickTerminalBorrowedMessage.superview == nil {
+                content.addSubview(quickTerminalBorrowedMessage)
+            }
+        } else {
+            quickTerminalBorrowedMessage.removeFromSuperview()
         }
         if group.selectedTab?.isDormant == true {
             if startGroupButton.superview == nil {
@@ -334,8 +350,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
         for tab in mountedTabs where !tabs.contains(where: {
             $0 === tab
         }) {
-            tab.loadedWorkspace?.controllers.forEach {
-                $0.setProgramStatusDrawingVisible(false)
+            if tab.id != borrowedTabID {
+                tab.loadedWorkspace?.controllers.forEach {
+                    $0.setProgramStatusDrawingVisible(false)
+                }
             }
             for card in tab.hostView.visibleCards {
                 card.setOutlineContainer(nil)
@@ -343,7 +361,9 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
             if outlinedHost === tab.hostView {
                 outlinedHost = nil
             }
-            tab.hostView.removeFromSuperview()
+            if tab.hostView.superview === content {
+                tab.hostView.removeFromSuperview()
+            }
         }
         mountedTabs = tabs
         for tab in tabs {
@@ -376,7 +396,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
             resumeRemotePrompts()
         }
         let selected = group.selectedTab
-        if let window, let selected, !selected.isDormant {
+        if let window, let selected, !selected.isDormant, !selectedIsBorrowed {
             // AppKit can also move the first responder to a different pane of
             // the tab that becomes visible. Thus a changed focus always goes
             // to the focused pane. Compare the focus owners, because all the
@@ -408,7 +428,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
         // the selected terminal.
         if
             chromeFocusWasVisible, chromeFocus?.isHiddenOrHasHiddenAncestor == true,
-            let selected, !selected.isDormant {
+            let selected, !selected.isDormant, !selectedIsBorrowed {
             window?.makeFirstResponder(selected.workspace.focusedController?.surface)
         }
         sidebar.apply(
@@ -655,6 +675,14 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
         let messageHeight = safeModeMessage.cell?.cellSize(forBounds:
             NSRect(x: 0, y: 0, width: messageWidth, height: .greatestFiniteMagnitude)).height ?? 40
         let top = rect.midY - (messageHeight + 16 + 32) / 2
+        let borrowedHeight = quickTerminalBorrowedMessage.cell?.cellSize(forBounds:
+            NSRect(x: 0, y: 0, width: messageWidth, height: .greatestFiniteMagnitude)).height ?? 20
+        quickTerminalBorrowedMessage.frame = NSRect(
+            x: rect.minX + (rect.width - messageWidth) / 2,
+            y: rect.midY - borrowedHeight / 2,
+            width: messageWidth,
+            height: borrowedHeight
+        )
         safeModeMessage.frame = NSRect(
             x: (rect.width - messageWidth) / 2,
             y: top,

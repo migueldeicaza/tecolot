@@ -1359,6 +1359,21 @@ final class CommandPaletteCatalog {
     private func appCommands() -> [PaletteRow] {
         var rows: [PaletteRow] = []
 
+        let quickTerminalAccessory: PaletteRowAccessory = QuickTerminalSettings(defaults: context.defaults)
+            .hotkey.map { .shortcut($0.displayString) } ?? .none
+        rows.append(PaletteRow(
+            id: "cmd.app.quickTerminal.toggle",
+            section: "App",
+            style: .standard(
+                title: QuickTerminalController.shared.isVisible ? "Hide Quick Terminal" : "Show Quick Terminal",
+                accessory: quickTerminalAccessory
+            ),
+            keywords: ["quick terminal", "toggle quick terminal", "quake", "dropdown", "drop-down", "overlay", "scratchpad"]
+        ) {
+            QuickTerminalController.shared.toggleFromCommandPalette()
+            return .dismiss(restoreFocus: false)
+        })
+
         rows.append(PaletteRow(
             id: "cmd.app.settings",
             section: "App",

@@ -62,6 +62,26 @@ enum SettingID: String, CaseIterable, Hashable {
     case panesHighlightActivePane
     case panesHighlightColor
 
+    // Quick Terminal
+    case pageQuickTerminal
+    case quickTerminalSectionGeneral
+    case quickTerminalShortcut
+    case quickTerminalHost
+    case quickTerminalProfile
+    case quickTerminalHideOnFocusLoss
+    case quickTerminalAnimate
+    case quickTerminalSectionWindow
+    case quickTerminalPinTo
+    case quickTerminalOpenOn
+    case quickTerminalWidth
+    case quickTerminalHeight
+    case quickTerminalSectionAppearance
+    case quickTerminalStyle
+    case quickTerminalPaneStyle
+    case quickTerminalShowHeaders
+    case quickTerminalBackground
+    case quickTerminalOpacity
+
     // Notifications
     case pageNotifications
     case notificationsSectionProgramActivity
@@ -565,6 +585,88 @@ extension SettingID {
             return settingEntry(self, .panes, in: .panesSectionActivePane, "Highlight color",
                            "Choose the outline color, or follow the system accent color.",
                            keywords: ["colour", "accent", "focus ring color", "border color", "opacity"])
+
+        // MARK: Quick Terminal
+        case .pageQuickTerminal:
+            return pageEntry(self, .quickTerminal,
+                        "Configure the global drop-down Quick Terminal hotkey, placement, host and appearance.",
+                        keywords: ["quake", "dropdown", "drop-down", "overlay", "scratchpad", "hotkey"])
+        case .quickTerminalSectionGeneral:
+            return sectionEntry(self, .quickTerminal, "Quick Terminal",
+                           "Set the global shortcut, host, profile and focus behavior for Quick Terminal.",
+                           keywords: ["quake", "dropdown", "overlay", "hotkey"])
+        case .quickTerminalShortcut:
+            return settingEntry(self, .quickTerminal, in: .quickTerminalSectionGeneral, "Shortcut",
+                           "Record a global keyboard shortcut to show or hide the Quick Terminal from any app.",
+                           keywords: ["hotkey", "global shortcut", "keybinding", "toggle", "quake", "dropdown"])
+        case .quickTerminalHost:
+            return settingEntry(self, .quickTerminal, in: .quickTerminalSectionGeneral, "Host",
+                           "Choose whether the Quick Terminal runs on this Mac, in a persistent session or on a remote host.",
+                           keywords: ["ssh", "remote", "persistent", "server", "this mac", "session"])
+        case .quickTerminalProfile:
+            return settingEntry(self, .quickTerminal, in: .quickTerminalSectionGeneral, "Profile",
+                           "Choose which profile new Quick Terminal sessions use.",
+                           keywords: ["theme", "shell", "font", "default profile"])
+        case .quickTerminalHideOnFocusLoss:
+            return settingEntry(self, .quickTerminal, in: .quickTerminalSectionGeneral, "Hide when focus is lost",
+                           "Automatically hide the Quick Terminal when you click another window.",
+                           keywords: ["close when focus is lost", "auto hide", "autohide", "dismiss", "pin", "stay open"])
+        case .quickTerminalAnimate:
+            return settingEntry(self, .quickTerminal, in: .quickTerminalSectionGeneral, "Animate show and hide",
+                           "Slide the Quick Terminal in and out instead of appearing immediately.",
+                           keywords: ["animation", "slide", "instant", "immediate", "motion", "transition", "speed"])
+        case .quickTerminalSectionWindow:
+            return sectionEntry(self, .quickTerminal, "Window",
+                           "Choose which screen edge, display and size the Quick Terminal uses.",
+                           keywords: ["position", "size", "display", "monitor", "edge"])
+        case .quickTerminalPinTo:
+            return settingEntry(self, .quickTerminal, in: .quickTerminalSectionWindow, "Pin to",
+                           "Choose which edge of the screen the Quick Terminal anchors against.",
+                           keywords: ["position", "edge", "top", "bottom", "left", "right", "dock", "quake"])
+        case .quickTerminalOpenOn:
+            return settingEntry(self, .quickTerminal, in: .quickTerminalSectionWindow, "Open on",
+                           "Choose which display the Quick Terminal opens on.",
+                           keywords: ["screen", "monitor", "display", "mouse pointer", "active window", "menu bar"])
+        case .quickTerminalWidth:
+            return settingEntry(self, .quickTerminal, in: .quickTerminalSectionWindow, "Width",
+                           "Set the percentage of display width used by the Quick Terminal.",
+                           keywords: ["size", "horizontal", "percent"])
+        case .quickTerminalHeight:
+            return settingEntry(self, .quickTerminal, in: .quickTerminalSectionWindow, "Height",
+                           "Set the percentage of display height used by the Quick Terminal.",
+                           keywords: ["size", "vertical", "percent"])
+        case .quickTerminalSectionAppearance:
+            return sectionEntry(self, .quickTerminal, "Appearance",
+                           "Match workspace windows or give the Quick Terminal its own pane style and opacity.",
+                           keywords: ["style", "look", "transparency", "blur", "opacity"])
+        case .quickTerminalStyle:
+            return settingEntry(self, .quickTerminal, in: .quickTerminalSectionAppearance, "Style",
+                           "Choose whether the Quick Terminal matches workspace windows or uses a custom appearance.",
+                           keywords: ["inherit", "custom", "look", "appearance"])
+        case .quickTerminalPaneStyle:
+            return settingEntry(self, .quickTerminal, in: .quickTerminalSectionAppearance, "Pane style",
+                           "Choose comfortable or compact panes specifically for the Quick Terminal.",
+                           keywords: ["compact", "comfortable", "cards", "rounded corners"],
+                           note: "Shown when Style is set to Custom.",
+                           revealedBy: .quickTerminalStyle)
+        case .quickTerminalShowHeaders:
+            return settingEntry(self, .quickTerminal, in: .quickTerminalSectionAppearance, "Show pane headers",
+                           "Show pane headers inside the Quick Terminal.",
+                           keywords: ["title bar", "pane title", "headers"],
+                           note: "Shown when Style is set to Custom.",
+                           revealedBy: .quickTerminalStyle)
+        case .quickTerminalBackground:
+            return settingEntry(self, .quickTerminal, in: .quickTerminalSectionAppearance, "Background",
+                           "Choose the backdrop behind Quick Terminal panes.",
+                           keywords: ["backdrop", "desktop blur", "blur", "chrome", "gradient"],
+                           note: "Shown when Style is set to Custom.",
+                           revealedBy: .quickTerminalStyle)
+        case .quickTerminalOpacity:
+            return settingEntry(self, .quickTerminal, in: .quickTerminalSectionAppearance, "Background opacity",
+                           "Set the Quick Terminal's background transparency independently of its profile.",
+                           keywords: ["transparency", "tint", "alpha", "blur", "translucent"],
+                           note: "Shown when Style is set to Custom.",
+                           revealedBy: .quickTerminalStyle)
 
         // MARK: Notifications
         case .pageNotifications:

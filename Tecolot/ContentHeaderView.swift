@@ -95,7 +95,7 @@ final class ContentHeaderView: NSView {
         theme.configure(controller: pane)
         layer?.backgroundColor = nil
         layer?.cornerRadius = 0
-        let status = controller.manager.groups.flatMap(\.tabs).map(\.status).filter(\.unseen)
+        let status = controller.manager.activityGroups.flatMap(\.tabs).map(\.status).filter(\.unseen)
             .max {
                 ($0.badge?.rawValue ?? -1) < ($1.badge?.rawValue ?? -1)
             } ?? .none
@@ -107,7 +107,7 @@ final class ContentHeaderView: NSView {
         toggleBadge.configure(status, background: .windowBackgroundColor, colored: color)
         activityBadge.configure(status, background: .windowBackgroundColor, colored: color)
         activity.setAccessibilityLabel("Activity")
-        activity.setAccessibilityValue(TabStatus.activityAccessibilityValue(count: controller.manager.groups.flatMap(\.tabs).filter {
+        activity.setAccessibilityValue(TabStatus.activityAccessibilityValue(count: controller.manager.activityGroups.flatMap(\.tabs).filter {
             $0.status.unseen
         }.count))
         needsLayout = true

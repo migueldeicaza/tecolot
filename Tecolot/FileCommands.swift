@@ -25,7 +25,8 @@ struct FileCommands: Commands {
     }
 
     private var closeTitle: String {
-        owner != nil && (commandState.controller?.workspace?.paneCount ?? 0) > 1 ? "Close Pane" : "Close"
+        (owner != nil || target?.window is QuickTerminalPanel)
+            && (commandState.controller?.workspace?.paneCount ?? 0) > 1 ? "Close Pane" : "Close"
     }
 
     var body: some Commands {
@@ -161,6 +162,8 @@ struct FileCommands: Commands {
             Button(closeTitle) {
                 if let owner {
                     owner.requestCloseSelectedPane()
+                } else if target?.window is QuickTerminalPanel {
+                    commandState.controller?.requestClose()
                 } else {
                     target?.window.performClose(nil)
                 }
@@ -177,7 +180,11 @@ struct FileCommands: Commands {
             .disabled(owner == nil)
 
             Button("Close Window") {
-                target?.window.performClose(nil)
+                if target?.window is QuickTerminalPanel {
+                    QuickTerminalController.shared.closeWindow()
+                } else {
+                    target?.window.performClose(nil)
+                }
             }
             .appShortcut(.closeWindow, store: shortcuts)
             .disabled(target == nil)

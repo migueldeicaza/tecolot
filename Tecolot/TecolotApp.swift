@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         CrashReporting.finishLaunch()
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
             DetachedSessionNotifications.shared.start()
+            QuickTerminalController.shared.start()
         }
         // Do not wait for the activation: an app that starts in the
         // background (after a log in, or opened by another app) must restore
@@ -83,7 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private static func hasTerminalWindow() -> Bool {
         NSApp.windows.contains { window in
-            !TerminalSessionRegistry.shared.controllers(for: window).isEmpty
+            !(window is QuickTerminalPanel)
+                && !TerminalSessionRegistry.shared.controllers(for: window).isEmpty
         }
     }
 
@@ -118,6 +120,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Adds the New Window items to the Dock menu.
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
+        menu.addItem(ClosureMenuItem("Toggle Quick Terminal") {
+            QuickTerminalController.shared.toggle()
+        })
+        menu.addItem(.separator())
         menu.addItem(ClosureMenuItem("New Window") {
             WindowOpener.openNewWindow()
         })
@@ -172,6 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        QuickTerminalController.shared.shutdown()
         SecureKeyboardEntry.shared.disableForTermination()
         RemoteHosts.shared.shutdown()
     }
@@ -633,12 +640,14 @@ struct TecolotApp: App {
     private let model = AppModel.shared
 
     init() {
-        UserDefaults.standard.register(defaults: [
+        var defaults: [String: Any] = [
             TabSelectionCommands.useCommandDigitsForTabsKey: TabSelectionCommands.useCommandDigitsForTabsDefault,
             StartupGroups.startupModeKey: StartupGroups.startupModeDefault,
             TerminalSessionController.useMetalRendererKey: TerminalSessionController.useMetalRendererDefault,
             InsertPathHistory.showsRecentPathsKey: InsertPathHistory.showsRecentPathsDefault
-        ])
+        ]
+        defaults.merge(QuickTerminalSettings.defaultRegistration) { _, new in new }
+        UserDefaults.standard.register(defaults: defaults)
     }
 
     var body: some Scene {

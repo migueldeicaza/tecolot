@@ -315,13 +315,13 @@ final class SidebarTabBarView: NSView, NSOutlineViewDataSource, NSOutlineViewDel
         let pane = controller.group.selectedTab?.loadedWorkspace?.focusedController
         theme.configure(controller: pane)
         zoom.isHidden = controller.group.selectedTab?.loadedWorkspace?.zoomedControllerID == nil
-        let status = controller.manager.groups.flatMap(\.tabs).map(\.status).filter(\.unseen)
+        let status = controller.manager.activityGroups.flatMap(\.tabs).map(\.status).filter(\.unseen)
             .max {
                 ($0.badge?.rawValue ?? -1) < ($1.badge?.rawValue ?? -1)
             } ?? .none
         activityBadge.configure(status, background: chrome.bar, colored: ProgramActivitySettings.shared.value.color)
         activity.setAccessibilityLabel("Activity")
-        activity.setAccessibilityValue(TabStatus.activityAccessibilityValue(count: controller.manager.groups.flatMap(\.tabs).filter {
+        activity.setAccessibilityValue(TabStatus.activityAccessibilityValue(count: controller.manager.activityGroups.flatMap(\.tabs).filter {
             $0.status.unseen
         }.count))
         needsLayout = true

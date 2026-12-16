@@ -16,6 +16,22 @@ protocol TerminalGroupWindow: AnyObject {
 final class TerminalWindowManager {
     static let shared = TerminalWindowManager()
     private(set) var groups: [TerminalTabGroup] = []
+    /// Tab ID currently borrowed into `QuickTerminalPanel` so any regular window
+    /// displaying that tab blanks its display until the overlay hides.
+    private(set) var borrowedQuickTerminalTabID: UUID?
+    /// Invoked before a regular window mounts `quickTerminalGroup` so the overlay
+    /// can dismiss and release the tab's host view back to the regular window.
+    @ObservationIgnored var onReleaseQuickTerminalToRegularWindow: (() -> Void)?
+
+    /// The dedicated Quick Terminal group inside `groups`, if present.
+    var quickTerminalGroup: TerminalTabGroup? {
+        groups.first(where: \.isQuickTerminal)
+    }
+
+    /// All groups whose live tabs participate in Dock badges and Activity UI.
+    var activityGroups: [TerminalTabGroup] {
+        groups
+    }
     @ObservationIgnored private(set) var windows: [any TerminalGroupWindow] = []
     @ObservationIgnored private var windowGroups: [UUID: UUID] = [:]
     private struct WindowPresentation: Equatable {
@@ -98,7 +114,7 @@ final class TerminalWindowManager {
 
     var mostRecentBackgroundGroup: TerminalTabGroup? {
         backgroundGroups.filter {
-            $0.lastShownAt != nil
+            !$0.isQuickTerminal && $0.lastShownAt != nil
         }
         .max {
             ($0.lastShownAt ?? .distantPast) < ($1.lastShownAt ?? .distantPast)
@@ -120,13 +136,59 @@ final class TerminalWindowManager {
     }
 
     func group(containing controller: TerminalSessionController) -> TerminalTabGroup? {
-        controller.workspace?.owningTab?.group
+        guard let group = controller.workspace?.owningTab?.group else {
+            return nil
+        }
+        return groups.contains(where: { $0 === group }) ? group : nil
+    }
+
+    @discardableResult
+    func ensureQuickTerminalGroup(tab: TerminalTab) -> TerminalTabGroup {
+        if let existing = quickTerminalGroup {
+            if existing.tabs.isEmpty {
+                existing.tabs = [tab]
+                existing.selection = tab.id
+            }
+            tab.loadedWorkspace?.windowManager = self
+            changed()
+            return existing
+        }
+        let group = TerminalTabGroup(
+            name: "Quick Terminal",
+            isNameCustom: true,
+            isQuickTerminal: true,
+            tabs: [tab]
+        )
+        tab.loadedWorkspace?.windowManager = self
+        groups.append(group)
+        changed()
+        return group
+    }
+
+    func setBorrowedQuickTerminalTab(_ tabID: UUID?) {
+        guard borrowedQuickTerminalTabID != tabID else {
+            return
+        }
+        borrowedQuickTerminalTabID = tabID
+        if let group = quickTerminalGroup, let owner = window(showing: group) {
+            mount(group, in: owner, force: true)
+        }
+    }
+
+    func clearQuickTerminalGroupTabs() {
+        guard let group = quickTerminalGroup else {
+            return
+        }
+        if borrowedQuickTerminalTabID != nil {
+            borrowedQuickTerminalTabID = nil
+        }
+        closeGroup(group)
     }
 
     /// A user move creates a visible destination, including a single-tab source.
     func moveToNewGroup(_ tab: TerminalTab) {
         let group = newGroup(tab: tab)
-        openWindow(group: group).activate()
+        openWindow(group: group)?.activate()
     }
 
     @discardableResult
@@ -161,7 +223,10 @@ final class TerminalWindowManager {
         startsGroup: Bool = true,
         initialFrame: TerminalWindowInitialFrame = .saved,
         cascadeFrom: NSWindow? = nil
-    ) -> any TerminalGroupWindow {
+    ) -> (any TerminalGroupWindow)? {
+        if group.isQuickTerminal {
+            onReleaseQuickTerminalToRegularWindow?()
+        }
         if let existing = window(showing: group) {
             if startsGroup, group.tabs.contains(where: \.isDormant) {
                 start(group)
@@ -195,6 +260,9 @@ final class TerminalWindowManager {
     /// Refuses a second view; navigation is responsible for activating its owner.
     @discardableResult
     func show(_ group: TerminalTabGroup, in window: any TerminalGroupWindow) -> Bool {
+        if group.isQuickTerminal {
+            onReleaseQuickTerminalToRegularWindow?()
+        }
         guard
             groups.contains(where: {
                 $0 === group
@@ -216,6 +284,9 @@ final class TerminalWindowManager {
     }
 
     func navigate(to group: TerminalTabGroup, tab: TerminalTab? = nil, in preferred: (any TerminalGroupWindow)? = nil) {
+        if group.isQuickTerminal {
+            onReleaseQuickTerminalToRegularWindow?()
+        }
         if
             let tab, group.tabs.contains(where: {
                 $0 === tab
@@ -230,7 +301,7 @@ final class TerminalWindowManager {
         } else if let preferred, show(group, in: preferred) {
             preferred.activate()
         } else {
-            openWindow(group: group).activate()
+            openWindow(group: group)?.activate()
         }
         changed()
     }
@@ -376,7 +447,7 @@ final class TerminalWindowManager {
 
     private func fallbackGroup(excluding excluded: TerminalTabGroup? = nil) -> TerminalTabGroup? {
         backgroundGroups.filter {
-            $0 !== excluded && $0.lastShownAt != nil && !$0.tabs.contains(where: \.isDormant)
+            !$0.isQuickTerminal && $0 !== excluded && $0.lastShownAt != nil && !$0.tabs.contains(where: \.isDormant)
         }.max {
             ($0.lastShownAt ?? .distantPast) < ($1.lastShownAt ?? .distantPast)
         }
@@ -507,7 +578,7 @@ final class TerminalWindowManager {
         } ?? .saved)
         finishRemovingTab(from: source)
         if activate {
-            window.activate()
+            window?.activate()
         }
         return window
     }
@@ -696,7 +767,7 @@ final class TerminalWindowManager {
             let sourceFrame = (window(showing: group) as? TerminalWindowController)?.window?.frame
             openWindow(group: duplicate, initialFrame: sourceFrame.map {
                 .cascaded($0)
-            } ?? .saved).activate()
+            } ?? .saved)?.activate()
         }
         return duplicate
     }

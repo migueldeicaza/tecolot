@@ -120,6 +120,7 @@ nonisolated struct RestoreGroup: Codable, Hashable, Sendable {
     var id = UUID()
     var name: String
     var isNameCustom = false
+    var isQuickTerminal: Bool?
     var isCollapsed = false
     var selectedTabIndex = 0
     var tabs: [RestoreTab]
@@ -717,6 +718,7 @@ final class RestoreStore {
                 id: group.id,
                 name: group.name,
                 isNameCustom: group.isNameCustom,
+                isQuickTerminal: group.isQuickTerminal ? true : nil,
                 isCollapsed: group.isCollapsed,
                 selectedTabIndex: selected,
                 tabs: tabs,
@@ -1045,7 +1047,13 @@ final class RestoreStore {
                 }))
                 return TerminalTab(dormant: Self.launchSpec(for: restored), startsProcesses: startsProcesses)
             }
-            let group = TerminalTabGroup(id: saved.id, name: saved.name, isNameCustom: saved.isNameCustom, tabs: tabs)
+            let group = TerminalTabGroup(
+                id: saved.id,
+                name: saved.name,
+                isNameCustom: saved.isNameCustom,
+                isQuickTerminal: saved.isQuickTerminal == true,
+                tabs: tabs
+            )
             group.isCollapsed = saved.isCollapsed
             group.selection = tabs[saved.selectedTabIndex].id
             group.lastShownAt = saved.lastShownAt
