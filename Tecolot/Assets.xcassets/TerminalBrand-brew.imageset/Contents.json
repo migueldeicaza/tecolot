@@ -1,0 +1,12 @@
+{
+  "images": [
+    {
+      "filename": "homebrew.svg",
+      "idiom": "universal"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

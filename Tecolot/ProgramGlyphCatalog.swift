@@ -218,6 +218,13 @@ nonisolated enum ProgramGlyphCatalog {
             symbol: "sparkles"
         ),
         Entry(
+            id: "crush",
+            displayName: "Crush",
+            background: Palette.charcoal,
+            brandAsset: "TerminalBrand-crush",
+            iconPreference: .brandAsset
+        ),
+        Entry(
             id: "agy",
             displayName: "Antigravity",
             background: Palette.blue,
@@ -254,6 +261,30 @@ nonisolated enum ProgramGlyphCatalog {
         Entry(id: "bat", displayName: "bat", background: Palette.blue, pager: true, symbol: "doc.text"),
         Entry(id: "delta", displayName: "delta", background: Palette.rose, pager: true, symbol: "doc.text"),
         Entry(
+            id: "vhs",
+            displayName: "VHS",
+            background: 0xF8F8F8,
+            foreground: 0x1A1A1A,
+            brandAsset: "TerminalBrand-charm",
+            iconPreference: .brandAsset
+        ),
+        Entry(
+            id: "glow",
+            displayName: "Glow",
+            background: 0xF8F8F8,
+            foreground: 0x1A1A1A,
+            brandAsset: "TerminalBrand-charm",
+            iconPreference: .brandAsset
+        ),
+        Entry(
+            id: "gum",
+            displayName: "Gum",
+            background: 0xF8F8F8,
+            foreground: 0x1A1A1A,
+            brandAsset: "TerminalBrand-charm",
+            iconPreference: .brandAsset
+        ),
+        Entry(
             id: "emacs",
             displayName: "Emacs",
             background: Palette.violet,
@@ -286,6 +317,13 @@ nonisolated enum ProgramGlyphCatalog {
         Entry(id: "kubectl", displayName: "Kubernetes", background: Palette.blue, commands: ["kube"], symbol: "shippingbox"),
         Entry(id: "k9s", displayName: "k9s", background: Palette.blue, symbol: "shippingbox"),
         Entry(
+            id: "az",
+            displayName: "Azure CLI",
+            background: Palette.blue,
+            brandAsset: "TerminalBrand-az",
+            iconPreference: .brandAsset
+        ),
+        Entry(
             id: "docker",
             displayName: "Docker",
             background: 0x182638,
@@ -293,7 +331,22 @@ nonisolated enum ProgramGlyphCatalog {
             iconPreference: .brandAsset,
             symbol: "shippingbox"
         ),
+        Entry(id: "container", displayName: "Container", background: Palette.blue, symbol: "server.rack"),
+        Entry(
+            id: "brew",
+            displayName: "Homebrew",
+            background: Palette.charcoal,
+            brandAsset: "TerminalBrand-brew",
+            iconPreference: .brandAsset
+        ),
         Entry(id: "make", displayName: "Make", background: Palette.charcoal, commands: ["gmake"], symbol: "hammer"),
+        Entry(
+            id: "task",
+            displayName: "Task",
+            background: Palette.charcoal,
+            brandAsset: "TerminalBrand-task",
+            iconPreference: .brandAsset
+        ),
         Entry(id: "cargo", displayName: "Cargo", background: Palette.amber, commands: ["rustc"], symbol: "hammer"),
         Entry(
             id: "go",

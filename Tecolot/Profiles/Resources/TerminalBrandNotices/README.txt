@@ -48,6 +48,32 @@ Iconify asset: bxl--neovim.svg.
 License: MIT. The license text is in Boxicons-MIT.txt.
 Tecolot uses the icon as a template.
 
+Catwalk
+Source: https://github.com/charmbracelet/catwalk/blob/7609a006bf92446512e946ed7e8722d601cda459/web/public/producer/charm.svg
+Source: https://github.com/charmbracelet/catwalk/blob/7609a006bf92446512e946ed7e8722d601cda459/web/public/producer/azure.svg
+Copyright (c) 2025 Charmbracelet, Inc
+The license text is in Catwalk-MIT.txt.
+Tecolot uses charm.svg for VHS, Glow, and Gum. It uses azure.svg as a
+template for Azure CLI.
+
+Crush
+Source: https://github.com/charmbracelet/crush/blob/0eee0616609b2c890ccc69f6a4ab3aba0b8a8630/internal/cmd/stats/heartbit.svg
+Copyright 2025-2026 Charmbracelet, Inc.
+The license text is in Crush-FSL-1.1-MIT.txt.
+Tecolot uses heartbit.svg for Crush.
+
+Homebrew
+Source: https://github.com/Homebrew/brew.sh/blob/206836e243c3a16361021a9e307a13173ba18a3d/assets/img/homebrew.svg
+Copyright (c) 2009-present, Homebrew contributors
+The BSD 2-Clause license text is in Homebrew-BSD-2-Clause.txt.
+Tecolot uses homebrew.svg for the brew command.
+
+Task
+Source: https://raw.githubusercontent.com/go-task/task/refs/heads/main/website/src/public/img/logo.svg
+Copyright (c) 2016 Andrey Nering
+The MIT license text is in Task-MIT.txt.
+Tecolot uses logo.svg for the task command.
+
 Bundled brand icons are used nominatively to identify running terminal
 programs and do not imply endorsement. For commands backed by a macOS
 application (such as Claude, Codex, and Antigravity), Tecolot prefers the

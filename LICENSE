@@ -18,3 +18,50 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
 LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Catwalk icons (charm.svg for VHS, Glow, and Gum, and azure.svg for Azure CLI)
+Source: https://github.com/charmbracelet/catwalk/blob/7609a006bf92446512e946ed7e8722d601cda459/web/public/producer/charm.svg
+Source: https://github.com/charmbracelet/catwalk/blob/7609a006bf92446512e946ed7e8722d601cda459/web/public/producer/azure.svg
+
+MIT License
+
+Copyright (c) 2025 Charmbracelet, Inc
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Crush icon (heartbit.svg), used for Crush
+Source: https://github.com/charmbracelet/crush/blob/0eee0616609b2c890ccc69f6a4ab3aba0b8a8630/internal/cmd/stats/heartbit.svg
+Copyright 2025-2026 Charmbracelet, Inc.
+License: FSL-1.1-MIT
+License text: Tecolot/Profiles/Resources/TerminalBrandNotices/Crush-FSL-1.1-MIT.txt
+License source: https://github.com/charmbracelet/crush/blob/8c9eb4718f0767549a13b895e61cd6b7882d7128/LICENSE.md
+
+Homebrew icon (homebrew.svg), used for the brew command
+Source: https://github.com/Homebrew/brew.sh/blob/206836e243c3a16361021a9e307a13173ba18a3d/assets/img/homebrew.svg
+Copyright (c) 2009-present, Homebrew contributors
+License: BSD 2-Clause
+License text: Tecolot/Profiles/Resources/TerminalBrandNotices/Homebrew-BSD-2-Clause.txt
+License source: https://github.com/Homebrew/brew.sh/blob/206836e243c3a16361021a9e307a13173ba18a3d/LICENSE.txt
+
+Task icon (logo.svg), used for the task command
+Source: https://raw.githubusercontent.com/go-task/task/refs/heads/main/website/src/public/img/logo.svg
+Copyright (c) 2016 Andrey Nering
+License: MIT
+License text: Tecolot/Profiles/Resources/TerminalBrandNotices/Task-MIT.txt
+License source: https://github.com/go-task/task/blob/main/LICENSE

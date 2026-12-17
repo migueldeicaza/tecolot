@@ -62,6 +62,7 @@ struct TerminalAppIconResolverTests {
             ("tmux", "tmux"),
             ("zellij", "zellij"),
             ("k9s", "k9s"),
+            ("container", "container"),
             ("bat", "bat"),
             ("delta", "delta"),
             ("make", "make"),
@@ -96,19 +97,27 @@ struct TerminalAppIconResolverTests {
         #expect(ProgramGlyphCatalog.entry(forID: "agy").iconPreference == .installedApp)
         #expect(ProgramGlyphCatalog.entry(forExecutablePath: "/Users/example/.local/bin/agy").id == "agy")
         #expect(ProgramGlyphCatalog.entry(forID: "git").bundleIDs.isEmpty)
+
+        for command in ["vhs", "glow", "gum"] {
+            let entry = ProgramGlyphCatalog.entry(forExecutablePath: "/opt/bin/" + command)
+            #expect(entry.id == command)
+            #expect(entry.brandAsset == "TerminalBrand-charm")
+            #expect(entry.iconPreference == .brandAsset)
+        }
     }
 
     @Test func bundledBrandImagesLoadFromTheApp() throws {
         for command in [
             "bun", "git", "perl", "python", "php", "node", "ruby", "dotnet", "hermes", "opencode",
             "pi", "htop", "mc", "claude", "codex", "vim", "nvim", "vite", "docker", "vercel",
+            "vhs", "glow", "gum", "az", "crush", "brew", "task",
         ] {
             let entry = ProgramGlyphCatalog.entry(forID: command)
             let name = try #require(entry.brandAsset)
             let image = try #require(NSImage(named: name))
             #expect(image.size.width > 0)
             #expect(image.size.height > 0)
-            #expect(image.isTemplate == ["pi", "htop", "claude", "codex", "nvim", "vercel"].contains(command))
+            #expect(image.isTemplate == ["pi", "htop", "claude", "codex", "nvim", "vercel", "az"].contains(command))
         }
     }
 
@@ -135,6 +144,10 @@ struct TerminalAppIconResolverTests {
             ("docker", "docker"),
             ("vercel", "vercel"),
             ("vc", "vercel"),
+            ("az", "az"),
+            ("crush", "crush"),
+            ("brew", "brew"),
+            ("task", "task"),
         ] {
             let path = "/opt/bin/" + executable
             let entry = ProgramGlyphCatalog.entry(forExecutablePath: path)
