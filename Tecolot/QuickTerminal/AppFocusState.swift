@@ -11,12 +11,12 @@ import AppKit
 @MainActor
 enum AppFocusState {
     /// Resolves the logical host window for a key window, following attached sheets
-    /// back to their parent window.
+    /// and child panels back to their parent window.
     static func effectiveWindow(for window: NSWindow?) -> NSWindow? {
         guard let window else {
             return nil
         }
-        return window.sheetParent ?? window
+        return window.sheetParent ?? window.parent ?? window
     }
 
     /// True when Tecolot is active OR the Quick Terminal panel (or a sheet attached to it) is key.
@@ -40,8 +40,10 @@ enum AppFocusState {
         guard let window, let keyWindow else {
             return false
         }
-        let isWindowOrSheetKey = (keyWindow === window) || (keyWindow.sheetParent === window)
-        guard isWindowOrSheetKey else {
+        let isWindowOrOwnedKey = (keyWindow === window)
+            || (keyWindow.sheetParent === window)
+            || (keyWindow.parent === window)
+        guard isWindowOrOwnedKey else {
             return false
         }
         if window is QuickTerminalPanel {

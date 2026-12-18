@@ -33,6 +33,10 @@ final class QuickTerminalController {
 
     /// The dedicated Quick Terminal panel (lazily created on first show).
     private(set) var panel: QuickTerminalPanel?
+    @ObservationIgnored lazy var commandPalettePresenter: any CommandPalettePresenting = CommandPalettePanel(
+        defaults: defaults,
+        appModel: appModel
+    )
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let manager: TerminalWindowManager
@@ -304,6 +308,7 @@ final class QuickTerminalController {
             return
         }
         isVisible = false
+        commandPalettePresenter.dismiss(restoreFocus: false)
         transitionGeneration += 1
         let generation = transitionGeneration
         visibilityTransition = .hiding
@@ -338,6 +343,7 @@ final class QuickTerminalController {
     /// Releases the Quick Terminal tab back to a regular `TerminalWindowController`
     /// when the user manually opens the Quick Terminal group from the sidebar/switcher.
     func releaseToRegularWindow() {
+        commandPalettePresenter.dismiss(restoreFocus: false)
         dismissStaleConfirmationSheets()
         if let tab = activeTab {
             unwireOverlayHooks(for: tab)
@@ -354,6 +360,44 @@ final class QuickTerminalController {
     /// terminal intact inside the dedicated Quick Terminal group.
     func closeWindow() {
         hide(restoreFocus: true)
+    }
+
+    func toggleCommandPalette(initialScope: PaletteScope = .root) {
+        guard isVisible, panel != nil, !hasBlockingModalOrSheet else {
+            return
+        }
+        commandPalettePresenter.present(for: self, manager: manager, initialScope: initialScope)
+    }
+
+    func openCommandPalette(scope: PaletteScope) {
+        guard isVisible, panel != nil, !hasBlockingModalOrSheet else {
+            return
+        }
+        commandPalettePresenter.present(for: self, manager: manager, initialScope: scope)
+    }
+
+    func handleCommandPaletteDidDismiss() {
+        guard isVisible, settings.hideOnFocusLoss, visibilityTransition != .hiding else {
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self,
+                  self.isVisible,
+                  self.settings.hideOnFocusLoss,
+                  self.visibilityTransition != .hiding,
+                  let panel = self.panel
+            else {
+                return
+            }
+            guard panel.attachedSheet == nil,
+                  (panel.childWindows ?? []).isEmpty,
+                  NSApp.modalWindow == nil,
+                  !AppFocusState.isInteractive(panel)
+            else {
+                return
+            }
+            self.hide(restoreFocus: false)
+        }
     }
 
     /// Reveals and focuses a specific pane inside the Quick Terminal (e.g. from a notification
@@ -581,6 +625,12 @@ final class QuickTerminalController {
         panel.onInteractiveResizeEnded = { [weak self] in
             self?.persistResizedFractions()
         }
+        panel.onToggleCommandPalette = { [weak self] in
+            self?.toggleCommandPalette()
+        }
+        panel.onOpenGoToDirectory = { [weak self] in
+            self?.openCommandPalette(scope: .directoryPicker(initialPath: nil))
+        }
         self.panel = panel
         return panel
     }
@@ -691,6 +741,7 @@ final class QuickTerminalController {
     }
 
     private func teardownActiveTab(clearSavedTab: Bool) {
+        commandPalettePresenter.dismiss(restoreFocus: false)
         observationGeneration += 1
         activeTabHost = nil
         if clearSavedTab {

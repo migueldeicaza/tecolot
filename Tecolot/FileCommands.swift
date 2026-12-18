@@ -152,10 +152,14 @@ struct FileCommands: Commands {
             Divider()
 
             Button("Go to Directory…") {
-                owner?.openCommandPalette(scope: .directoryPicker(initialPath: nil))
+                if let owner {
+                    owner.openCommandPalette(scope: .directoryPicker(initialPath: nil))
+                } else if target?.window is QuickTerminalPanel {
+                    QuickTerminalController.shared.openCommandPalette(scope: .directoryPicker(initialPath: nil))
+                }
             }
             .appShortcut(.goToDirectory, store: shortcuts)
-            .disabled(owner == nil)
+            .disabled(owner == nil && !(target?.window is QuickTerminalPanel))
         }
 
         CommandGroup(replacing: .saveItem) {
@@ -204,6 +208,9 @@ struct FileCommands: Commands {
 
     private func registerSessionBrowser() {
         SessionBrowserPresentation.open = {
+            if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+                NSApp.activate(ignoringOtherApps: true)
+            }
             openWindow(id: SessionBrowserWindowID.value)
         }
     }

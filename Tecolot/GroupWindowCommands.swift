@@ -14,13 +14,21 @@ struct GroupWindowCommands: Commands {
         target?.terminal
     }
 
+    private var isQuickTerminalTarget: Bool {
+        target?.window is QuickTerminalPanel
+    }
+
     var body: some Commands {
         CommandGroup(after: .toolbar) {
             Button("Command Palette…") {
-                owner?.toggleCommandPalette()
+                if let owner {
+                    owner.toggleCommandPalette()
+                } else if isQuickTerminalTarget {
+                    QuickTerminalController.shared.toggleCommandPalette()
+                }
             }
             .appShortcut(.commandPalette, store: shortcuts)
-            .disabled(owner == nil)
+            .disabled(owner == nil && !isQuickTerminalTarget)
             Divider()
             Toggle("Show Pane Headers", isOn: $showPaneHeaders)
                 .appShortcut(.showPaneHeaders, store: shortcuts)

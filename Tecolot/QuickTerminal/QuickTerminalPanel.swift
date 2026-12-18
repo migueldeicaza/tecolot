@@ -18,6 +18,8 @@ final class QuickTerminalPanel: NSPanel {
     var onDidResignKey: (() -> Void)?
     var onInteractiveResize: ((CGFloat) -> Void)?
     var onInteractiveResizeEnded: (() -> Void)?
+    var onToggleCommandPalette: (() -> Void)?
+    var onOpenGoToDirectory: (() -> Void)?
 
     private var isDispatchingMainMenuKeyEquivalent = false
 
@@ -73,6 +75,14 @@ final class QuickTerminalPanel: NSPanel {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if super.performKeyEquivalent(with: event) {
+            return true
+        }
+        if let onToggleCommandPalette, AppShortcutStore.shared.matches(event, action: .commandPalette) {
+            onToggleCommandPalette()
+            return true
+        }
+        if let onOpenGoToDirectory, AppShortcutStore.shared.matches(event, action: .goToDirectory) {
+            onOpenGoToDirectory()
             return true
         }
         // When summoned over another app (NSApp.isActive == false), AppKit does not

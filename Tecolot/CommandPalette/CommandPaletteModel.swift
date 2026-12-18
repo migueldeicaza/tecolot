@@ -50,7 +50,7 @@ final class CommandPaletteModel {
 
     /// Notifies the hosting panel synchronously so it can resize from its pinned top edge.
     @ObservationIgnored var onItemsChanged: (() -> Void)?
-    @ObservationIgnored var onRequestDismiss: ((Bool) -> Void)?
+    @ObservationIgnored var onRequestDismiss: ((PaletteDismissFocus) -> Void)?
 
     var currentFrame: PaletteScopeFrame {
         stack.last ?? PaletteScopeFrame(scope: .root, query: "", selectedRowID: nil)
@@ -427,7 +427,9 @@ final class CommandPaletteModel {
         let outcome = row.onExecute()
         switch outcome {
         case .dismiss(let restoreFocus):
-            onRequestDismiss?(restoreFocus)
+            onRequestDismiss?(restoreFocus ? .restorePreviousResponder : .none)
+        case .dismissKeepingHostKey:
+            onRequestDismiss?(.keepHostWindowKey)
         case .push(let nextScope):
             push(nextScope)
         case .pop:
@@ -494,7 +496,7 @@ final class CommandPaletteModel {
     func cancelAndDismiss() {
         cancelDirectoryLoad()
         revertPreviewIfNeeded()
-        onRequestDismiss?(true)
+        onRequestDismiss?(.restorePreviousResponder)
     }
 
     func cancelDirectoryLoad() {

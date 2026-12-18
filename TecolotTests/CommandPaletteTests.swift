@@ -746,6 +746,16 @@ struct CommandPalettePanelTests {
             presentedScopes.append(initialScope)
         }
 
+        func present(
+            for quickTerminal: QuickTerminalController,
+            manager: TerminalWindowManager,
+            initialScope: PaletteScope,
+            anchor: NSPoint?
+        ) {
+            isVisible = true
+            presentedScopes.append(initialScope)
+        }
+
         func dismiss(restoreFocus: Bool) {
             isVisible = false
             dismissCount += 1

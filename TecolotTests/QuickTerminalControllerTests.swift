@@ -724,4 +724,142 @@ struct QuickTerminalControllerTests {
         instantController.start()
         #expect(instantController.resolvedAnimationDuration(reduceMotion: false) == 0)
     }
+
+    @Test func commandPaletteActivatesFromQuickTerminalAndConfiguresFloatingPanel() throws {
+        let (controller, manager, defaults, _) = makeFixture()
+        defer { controller.closeActiveTab() }
+
+        controller.show()
+        let qtPanel = try #require(controller.panel)
+        let palette = CommandPalettePanel(defaults: defaults)
+        controller.commandPalettePresenter = palette
+        defer { palette.dismiss(restoreFocus: false) }
+
+        // Pressing ⇧⌘P on the Quick Terminal panel while inactive activates the Command Palette.
+        let cmdShiftP = try #require(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.command, .shift],
+            timestamp: 0,
+            windowNumber: qtPanel.windowNumber,
+            context: nil,
+            characters: "P",
+            charactersIgnoringModifiers: "p",
+            isARepeat: false,
+            keyCode: 35
+        ))
+        #expect(qtPanel.performKeyEquivalent(with: cmdShiftP))
+        #expect(palette.isVisible)
+        #expect(palette.parent === qtPanel)
+        #expect(palette.isFloatingPanel)
+        #expect(palette.level == qtPanel.level)
+        #expect(!palette.hidesOnDeactivate)
+        #expect(!palette.canHide)
+        #expect(palette.collectionBehavior.contains(.canJoinAllSpaces))
+        #expect(palette.collectionBehavior.contains(.fullScreenAuxiliary))
+
+        // Quick Terminal must stay visible when it resigns key to its child Command Palette.
+        controller.handlePanelDidResignKey()
+        #expect(controller.isVisible)
+
+        // AppFocusState treats Quick Terminal as interactive while its child palette is key.
+        #expect(AppFocusState.isInteractive(qtPanel, keyWindow: palette, appActive: false))
+
+        // Escape dismisses the palette cleanly without hiding Quick Terminal.
+        let esc = try #require(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: palette.windowNumber,
+            context: nil,
+            characters: "\u{1B}",
+            charactersIgnoringModifiers: "\u{1B}",
+            isARepeat: false,
+            keyCode: 53
+        ))
+        #expect(palette.handleKeyDown(esc))
+        #expect(!palette.isVisible)
+        #expect(controller.isVisible)
+
+        // Pressing ⇧⌘G opens the palette directly in Go to Directory scope.
+        let cmdShiftG = try #require(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.command, .shift],
+            timestamp: 0,
+            windowNumber: qtPanel.windowNumber,
+            context: nil,
+            characters: "G",
+            charactersIgnoringModifiers: "g",
+            isARepeat: false,
+            keyCode: 5
+        ))
+        #expect(qtPanel.performKeyEquivalent(with: cmdShiftG))
+        #expect(palette.isVisible)
+        #expect(palette.activeModel?.currentScope.chipTitle == "Go to Directory")
+
+        // Hiding Quick Terminal also dismisses the open Command Palette.
+        controller.hide(restoreFocus: false)
+        #expect(!controller.isVisible)
+        #expect(!palette.isVisible)
+        _ = manager
+    }
+
+    @Test func commandPaletteCatalogSupportsQuickTerminalActionsAndOmitsRegularWindowOnlyCommands() throws {
+        let (controller, manager, defaults, _) = makeFixture()
+        defer { controller.closeActiveTab() }
+
+        controller.show()
+        let catalog = CommandPaletteCatalog(
+            owner: nil,
+            quickTerminal: controller,
+            manager: manager,
+            defaults: defaults
+        )
+        let commandIDs = Set(catalog.commandRows().map(\.id))
+
+        // Pane, appearance, and Quick Terminal commands are available.
+        #expect(commandIDs.contains("cmd.pane.splitRight"))
+        #expect(commandIDs.contains("cmd.pane.close"))
+        #expect(commandIDs.contains("cmd.pane.find"))
+        #expect(commandIDs.contains("cmd.appearance.theme"))
+        #expect(commandIDs.contains("cmd.window.close"))
+        #expect(commandIDs.contains("cmd.app.quickTerminal.toggle"))
+
+        // Regular-window-only commands are excluded.
+        #expect(!commandIDs.contains("cmd.group.rename"))
+        #expect(!commandIDs.contains("cmd.group.close"))
+        #expect(!commandIDs.contains("cmd.tab.close"))
+        #expect(!commandIDs.contains("cmd.tab.moveToGroup"))
+        #expect(!commandIDs.contains("cmd.window.fullScreen"))
+        #expect(!commandIDs.contains("cmd.pane.insertPath"))
+        #expect(!commandIDs.contains("cmd.activity.toggle"))
+
+        // Selecting the Quick Terminal group itself stays in Quick Terminal instead of detaching.
+        let qtGroup = try #require(manager.quickTerminalGroup)
+        let qtGroupRow = try #require(catalog.groupRows().first { $0.id == "entity.group.\(qtGroup.id.uuidString)" })
+        if case .dismiss(let restoreFocus) = qtGroupRow.onExecute() {
+            #expect(restoreFocus)
+        } else {
+            Issue.record("Expected selecting active Quick Terminal group to dismiss and restore focus")
+        }
+        #expect(controller.isVisible)
+        #expect(manager.window(showing: qtGroup) == nil)
+
+        // Split Pane Right splits the Quick Terminal workspace and keeps host window key.
+        let splitRow = try #require(catalog.commandRows().first { $0.id == "cmd.pane.splitRight" })
+        if case .dismissKeepingHostKey = splitRow.onExecute() {
+            // Expected
+        } else {
+            Issue.record("Expected Split Pane Right to return .dismissKeepingHostKey")
+        }
+        #expect(controller.activeWorkspace?.paneCount == 2)
+
+        // Close Window hides Quick Terminal while keeping the live session alive.
+        let closeWindowRow = try #require(catalog.commandRows().first { $0.id == "cmd.window.close" })
+        _ = closeWindowRow.onExecute()
+        #expect(!controller.isVisible)
+        #expect(controller.hasLiveSession)
+    }
 }

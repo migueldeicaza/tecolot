@@ -34,9 +34,18 @@ enum PaletteRowAccessory: Equatable {
     case returnGlyph
 }
 
+enum PaletteDismissFocus: Equatable {
+    case restorePreviousResponder
+    case keepHostWindowKey
+    case none
+}
+
 enum PaletteOutcome {
     /// Dismisses the palette and restores previous first responder when `restoreFocus` is true.
     case dismiss(restoreFocus: Bool = true)
+    /// Dismisses the palette while keeping the host window key without overwriting its new first responder
+    /// (for in-window focus-changing commands such as Split Pane, Focus Pane, and Find).
+    case dismissKeepingHostKey
     /// Pushes a nested drill-down scope onto the stack.
     case push(PaletteScope)
     /// Pops the current scope back to its parent.
@@ -322,6 +331,12 @@ protocol CommandPalettePresenting: AnyObject {
         initialScope: PaletteScope,
         anchor: NSPoint?
     )
+    func present(
+        for quickTerminal: QuickTerminalController,
+        manager: TerminalWindowManager,
+        initialScope: PaletteScope,
+        anchor: NSPoint?
+    )
     func dismiss(restoreFocus: Bool)
 }
 
@@ -332,5 +347,13 @@ extension CommandPalettePresenting {
         initialScope: PaletteScope = .root
     ) {
         present(for: controller, manager: manager, initialScope: initialScope, anchor: nil)
+    }
+
+    func present(
+        for quickTerminal: QuickTerminalController,
+        manager: TerminalWindowManager,
+        initialScope: PaletteScope = .root
+    ) {
+        present(for: quickTerminal, manager: manager, initialScope: initialScope, anchor: nil)
     }
 }
