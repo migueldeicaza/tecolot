@@ -673,6 +673,7 @@ struct TecolotApp: App {
             SplitCommands()
             ProfileCommands(profiles: model.profiles)
             TerminalCommands()
+            HelpCommands()
         }
 
         Window("Sessions", id: SessionBrowserWindowID.value) {
@@ -682,5 +683,13 @@ struct TecolotApp: App {
         .windowManagerRole(.associated)
         .defaultLaunchBehavior(.suppressed)
         .defaultSize(width: 860, height: 400)
+
+        Window("Help", id: HelpWindowID.value) {
+            HelpView()
+                .windowFullScreenBehavior(.disabled)
+        }
+        .windowManagerRole(.associated)
+        .defaultLaunchBehavior(.suppressed)
+        .defaultSize(width: 720, height: 480)
     }
 }

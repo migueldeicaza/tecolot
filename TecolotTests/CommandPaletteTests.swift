@@ -153,6 +153,49 @@ struct CommandPaletteModelTests {
         }
     }
 
+    @Test func appSectionHasTecolotHelpRowBeforeAboutAndFindsItByKeyword() throws {
+        let suiteName = "CommandPaletteHelpRow-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let catalog = CommandPaletteCatalog(
+            owner: nil,
+            manager: TerminalWindowManager(registry: TerminalSessionRegistry()),
+            defaults: defaults
+        )
+        let model = CommandPaletteModel(catalog: catalog, mru: CommandPaletteMRU(defaults: defaults))
+        model.reset()
+
+        // The App section lists Tecolot Help immediately before About.
+        let appRowIDs = model.items.compactMap(\.row).map { $0.id }
+        let helpIndex = try #require(appRowIDs.firstIndex(of: "cmd.app.help"), "Expected a Tecolot Help row")
+        let nextIndex = appRowIDs.index(after: helpIndex)
+        try #require(appRowIDs.indices.contains(nextIndex), "Expected About immediately after Tecolot Help")
+        #expect(appRowIDs[nextIndex] == "cmd.app.about")
+        #expect(model.items.compactMap(\.row).first { $0.id == "cmd.app.help" }?.title == "Tecolot Help")
+
+        // A documentation keyword finds the row.
+        model.setQuery("documentation")
+        try #require(model.selectedRow?.id == "cmd.app.help")
+
+        var presentationCount = 0
+        var dismissals: [Bool] = []
+        model.onRequestDismiss = { restoreFocus in
+            #expect(presentationCount == 1, "Expected Help to be presented once before dismissal")
+            dismissals.append(restoreFocus)
+        }
+
+        // Replace the hosted app's presenter only for this synchronous main-actor action.
+        do {
+            let originalPresentation = HelpPresentation.open
+            defer { HelpPresentation.open = originalPresentation }
+            HelpPresentation.open = { presentationCount += 1 }
+            model.executeSelected()
+        }
+
+        #expect(presentationCount == 1)
+        #expect(dismissals == [false])
+    }
+
     @Test func scopeStackPushPopAndTwoStageEscape() {
         let fixture = makeFixture()
         defer {
