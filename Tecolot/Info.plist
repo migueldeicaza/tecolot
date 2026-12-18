@@ -16,6 +16,8 @@
 	<string>Allow command-line applications to access your Photos library</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Allow command-line applications to add photos to your Photos library</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Commands you run in $(TECOLOT_APP_NAME) can control other apps to perform tasks such as opening files in your editor.</string>
 	<key>NSAppleScriptEnabled</key>
 	<true/>
 	<key>OSAScriptingDefinition</key>
