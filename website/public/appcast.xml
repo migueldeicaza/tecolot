@@ -6,6 +6,15 @@
     <description>Updates for Tecolot, a native terminal for macOS.</description>
     <language>en</language>
     <item>
+      <title>0.99.22</title>
+      <pubDate>Fri, 18 Dec 2026 01:22:12 +0000</pubDate>
+      <sparkle:version>53</sparkle:version>
+      <sparkle:shortVersionString>0.99.22</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.5.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/migueldeicaza/tecolot/releases/tag/v0.99.22</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/migueldeicaza/tecolot/releases/download/v0.99.22/Tecolot-0.99.22.zip" length="21178397" type="application/octet-stream" sparkle:edSignature="BfbCt5Z4T6Th68HtnzvCiYT5BrVYyvKUDAtt2/uogKlTpWKK6oud89lrJj7mfirICryCvpzSMkkuqFXL/VFJBw==" />
+    </item>
+    <item>
       <title>0.99.21</title>
       <pubDate>Sat, 05 Dec 2026 01:03:43 +0000</pubDate>
       <sparkle:version>51</sparkle:version>
