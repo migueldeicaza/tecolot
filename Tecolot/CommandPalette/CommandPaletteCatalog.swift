@@ -196,6 +196,17 @@ final class CommandPaletteCatalog {
         return rows
     }
 
+    /// Persists and broadcasts a tab name or mute change. Quick Terminal has no window
+    /// controller (`owner` is nil), so the manager and activity center are told directly.
+    private static func tabDidChange(owner: TerminalWindowController?, manager: TerminalWindowManager?) {
+        if let owner {
+            owner.tabNameDidChange()
+            return
+        }
+        manager?.persistenceDidChange?(false)
+        NotificationCenter.default.post(name: .programActivityDidChange, object: nil)
+    }
+
     private func sessionAndWindowCommands() -> [PaletteRow] {
         let owner = context.owner
         let quickTerminal = context.quickTerminal
@@ -259,7 +270,7 @@ final class CommandPaletteCatalog {
                 section: nil,
                 style: .standard(title: "Rename Tab", accessory: chevronAccessory(.renameTab)),
                 keywords: ["title", "name"]
-            ) { [weak owner, weak activeTab] in
+            ) { [weak owner, weak activeTab, weak manager] in
                 guard let activeTab else {
                     return .dismiss()
                 }
@@ -272,11 +283,11 @@ final class CommandPaletteCatalog {
                     onSubmit: { newName in
                         let cleaned = newName.trimmingCharacters(in: .whitespacesAndNewlines)
                         activeTab.customName = cleaned.isEmpty ? nil : cleaned
-                        owner?.tabNameDidChange()
+                        Self.tabDidChange(owner: owner, manager: manager)
                     },
                     onEmptyAction: {
                         activeTab.customName = nil
-                        owner?.tabNameDidChange()
+                        Self.tabDidChange(owner: owner, manager: manager)
                     }
                 ))
             })
@@ -387,18 +398,16 @@ final class CommandPaletteCatalog {
             return .dismiss(restoreFocus: false)
         })
 
-        if canCycleTabs {
+        // Quick Terminal mounts one tab only: changing the group's selection there would leave
+        // the panel showing a tab that is no longer `activeTab`.
+        if owner != nil, canCycleTabs {
             rows.append(PaletteRow(
                 id: "cmd.tab.previous",
                 section: nil,
                 style: .standard(title: "Show Previous Tab", accessory: shortcutAccessory(.selectPreviousTab)),
                 keywords: ["switch", "cycle", "left"]
-            ) { [weak owner, weak activeGroup] in
-                if let owner {
-                    owner.cycleTab(-1)
-                } else if let activeGroup {
-                    manager.cycleTab(-1, in: activeGroup)
-                }
+            ) { [weak owner] in
+                owner?.cycleTab(-1)
                 return .dismiss(restoreFocus: false)
             })
 
@@ -407,17 +416,13 @@ final class CommandPaletteCatalog {
                 section: nil,
                 style: .standard(title: "Show Next Tab", accessory: shortcutAccessory(.selectNextTab)),
                 keywords: ["switch", "cycle", "right"]
-            ) { [weak owner, weak activeGroup] in
-                if let owner {
-                    owner.cycleTab(1)
-                } else if let activeGroup {
-                    manager.cycleTab(1, in: activeGroup)
-                }
+            ) { [weak owner] in
+                owner?.cycleTab(1)
                 return .dismiss(restoreFocus: false)
             })
         }
 
-        if hasMultipleTabs {
+        if owner != nil, hasMultipleTabs {
             rows.append(PaletteRow(
                 id: "cmd.tab.moveToNewWindow",
                 section: nil,
@@ -460,9 +465,9 @@ final class CommandPaletteCatalog {
                 section: nil,
                 style: .standard(title: activeTab.isMuted ? "Unmute Tab" : "Mute Tab", accessory: .none),
                 keywords: ["bell", "sound", "notifications", "activity", "silence"]
-            ) { [weak owner, weak activeTab] in
+            ) { [weak owner, weak activeTab, weak manager] in
                 activeTab?.isMuted.toggle()
-                owner?.tabNameDidChange()
+                Self.tabDidChange(owner: owner, manager: manager)
                 return .dismiss(restoreFocus: true)
             })
 
@@ -866,7 +871,10 @@ final class CommandPaletteCatalog {
             keywords: ["save", "scrollback", "text", "file"]
         ) { [weak pane] in
             pane?.exportBuffer()
-            return .dismiss(restoreFocus: false)
+            // Export, Print and Terminate Session keep the host key: Quick Terminal treats a
+            // `.none` dismissal as focus loss, but these commands keep working in the same pane
+            // (some after a modal or async step).
+            return .dismissKeepingHostKey
         })
 
         rows.append(PaletteRow(
@@ -876,7 +884,7 @@ final class CommandPaletteCatalog {
             keywords: ["save", "text", "file"]
         ) { [weak pane] in
             pane?.exportSelection()
-            return .dismiss(restoreFocus: false)
+            return .dismissKeepingHostKey
         })
 
         rows.append(PaletteRow(
@@ -886,7 +894,7 @@ final class CommandPaletteCatalog {
             keywords: ["pdf", "buffer"]
         ) { [weak pane] in
             pane?.printBuffer()
-            return .dismiss(restoreFocus: false)
+            return .dismissKeepingHostKey
         })
 
         if pane.isPersistent {
@@ -897,7 +905,7 @@ final class CommandPaletteCatalog {
                 keywords: ["kill", "end", "persistent", "helper"]
             ) { [weak pane] in
                 pane?.terminateSession()
-                return .dismiss(restoreFocus: false)
+                return .dismissKeepingHostKey
             })
         }
 

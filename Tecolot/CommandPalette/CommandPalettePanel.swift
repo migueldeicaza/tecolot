@@ -34,6 +34,7 @@ final class CommandPalettePanel: NSPanel, CommandPalettePresenting, NSWindowDele
     private var fixedAnchorPoint: NSPoint?
     private var pendingClickDismissal: PendingClickDismissal?
     private var lastPointerScreenLocation: NSPoint?
+    private var isDispatchingMainMenuKeyEquivalent = false
 
     private let defaults: UserDefaults
     private let appModel: AppModel
@@ -220,49 +221,60 @@ final class CommandPalettePanel: NSPanel, CommandPalettePresenting, NSWindowDele
         let currentHostWindow = hostWindow
         let currentQuickTerminal = quickTerminal
         let savedResponder = previousResponder
+        let quickTerminalPanel: QuickTerminalPanel? = if currentQuickTerminal?.isVisible == true {
+            currentHostWindow as? QuickTerminalPanel
+        } else {
+            nil
+        }
         parent?.removeChildWindow(self)
-        orderOut(nil)
         removeMonitors()
+        // In Quick Terminal, give key status to the panel before this palette orders out.
+        // Otherwise AppKit gives it for a short time to the main window (a regular window),
+        // which then marks its activity as seen.
         switch focus {
         case .restorePreviousResponder:
-            if let currentQuickTerminal,
-               let panel = currentHostWindow as? QuickTerminalPanel,
-               currentQuickTerminal.isVisible
-            {
-                if NSApp.isActive {
-                    panel.makeKeyAndOrderFront(nil)
-                } else {
-                    panel.orderFrontRegardless()
-                    panel.makeKey()
+            if let quickTerminalPanel, let currentQuickTerminal {
+                Self.makeQuickTerminalPanelKey(quickTerminalPanel)
+                orderOut(nil)
+                if let savedResponder,
+                   (savedResponder as? NSView)?.window === quickTerminalPanel || savedResponder === quickTerminalPanel
+                {
+                    quickTerminalPanel.makeFirstResponder(savedResponder)
+                } else if let surface = currentQuickTerminal.focusedController?.surface,
+                          surface.window === quickTerminalPanel
+                {
+                    quickTerminalPanel.makeFirstResponder(surface)
                 }
-                if let savedResponder, (savedResponder as? NSView)?.window === panel || savedResponder === panel {
-                    panel.makeFirstResponder(savedResponder)
-                } else if let surface = currentQuickTerminal.focusedController?.surface, surface.window === panel {
-                    panel.makeFirstResponder(surface)
+            } else {
+                orderOut(nil)
+                if let savedResponder {
+                    currentHostWindow?.makeFirstResponder(savedResponder)
                 }
-            } else if let savedResponder {
-                currentHostWindow?.makeFirstResponder(savedResponder)
             }
         case .keepHostWindowKey:
-            if let currentQuickTerminal,
-               let panel = currentHostWindow as? QuickTerminalPanel,
-               currentQuickTerminal.isVisible,
-               panel.attachedSheet == nil,
+            if let quickTerminalPanel,
+               quickTerminalPanel.attachedSheet == nil,
                NSApp.modalWindow == nil
             {
-                if NSApp.isActive {
-                    panel.makeKeyAndOrderFront(nil)
-                } else {
-                    panel.orderFrontRegardless()
-                    panel.makeKey()
-                }
+                Self.makeQuickTerminalPanelKey(quickTerminalPanel)
             }
+            orderOut(nil)
         case .none:
+            orderOut(nil)
             if notifyQuickTerminal {
                 currentQuickTerminal?.handleCommandPaletteDidDismiss()
             }
         }
         closing = false
+    }
+
+    private static func makeQuickTerminalPanelKey(_ panel: QuickTerminalPanel) {
+        if NSApp.isActive {
+            panel.makeKeyAndOrderFront(nil)
+        } else {
+            panel.orderFrontRegardless()
+            panel.makeKey()
+        }
     }
 
     override func becomeKey() {
@@ -568,7 +580,21 @@ final class CommandPalettePanel: NSPanel, CommandPalettePresenting, NSWindowDele
             model?.cancelAndDismiss()
             return true
         }
-        return super.performKeyEquivalent(with: event)
+        if super.performKeyEquivalent(with: event) {
+            return true
+        }
+        // Over another app (Tecolot not active), AppKit does not send key equivalents to
+        // NSApp.mainMenu, so the Edit menu commands (⌘C, ⌘V, ⌘X, ⌘A, ⌘Z) do not reach the
+        // search field. Send them to the menu, as QuickTerminalPanel does.
+        guard quickTerminal != nil, !NSApp.isActive, !isDispatchingMainMenuKeyEquivalent else {
+            return false
+        }
+        guard !QuickTerminalPanel.shouldSuppressInactiveMenuKeyEquivalent(event) else {
+            return false
+        }
+        isDispatchingMainMenuKeyEquivalent = true
+        defer { isDispatchingMainMenuKeyEquivalent = false }
+        return NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false
     }
 
     private func handleGoToDirectoryShortcut() -> Bool {

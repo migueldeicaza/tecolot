@@ -862,4 +862,53 @@ struct QuickTerminalControllerTests {
         #expect(!controller.isVisible)
         #expect(controller.hasLiveSession)
     }
+
+    @Test func quickTerminalCatalogOmitsTabSelectionRowsAndPublishesTabChanges() throws {
+        let (controller, manager, defaults, _) = makeFixture()
+        defer { controller.closeActiveTab() }
+
+        controller.show()
+        let qtGroup = try #require(manager.quickTerminalGroup)
+        let visibleTab = try #require(controller.activeTab)
+        // A second tab can enter the Quick Terminal group (for example by Move Tab to Group).
+        manager.addTab(TerminalTab(startsProcesses: false), to: qtGroup)
+        manager.select(visibleTab, in: qtGroup)
+        #expect(qtGroup.tabs.count == 2)
+
+        let catalog = CommandPaletteCatalog(
+            owner: nil,
+            quickTerminal: controller,
+            manager: manager,
+            defaults: defaults
+        )
+        let commandIDs = Set(catalog.commandRows().map(\.id))
+
+        // Quick Terminal mounts one tab, so rows that change the selection or need a window are absent.
+        #expect(!commandIDs.contains("cmd.tab.previous"))
+        #expect(!commandIDs.contains("cmd.tab.next"))
+        #expect(!commandIDs.contains("cmd.tab.closeOthers"))
+        #expect(!commandIDs.contains("cmd.tab.moveToNewWindow"))
+
+        // Mute Tab saves the change and tells the activity center, also without a window controller.
+        let counter = TabChangeCounter()
+        manager.persistenceDidChange = { _ in counter.persisted += 1 }
+        let observer = NotificationCenter.default.addObserver(
+            forName: .programActivityDidChange,
+            object: nil,
+            queue: nil
+        ) { _ in counter.activityPosts += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let muteRow = try #require(catalog.commandRows().first { $0.id == "cmd.tab.mute" })
+        _ = muteRow.onExecute()
+        #expect(visibleTab.isMuted)
+        #expect(counter.persisted >= 1)
+        #expect(counter.activityPosts >= 1)
+        #expect(controller.activeTab === visibleTab)
+    }
+}
+
+private final class TabChangeCounter: @unchecked Sendable {
+    var persisted = 0
+    var activityPosts = 0
 }
