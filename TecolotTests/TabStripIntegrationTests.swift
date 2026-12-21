@@ -131,7 +131,15 @@ struct TabStripIntegrationTests {
     }
 
     @Test func measuredChromeFramesAndSelectedReveal() throws {
+        let suite = "MeasuredChrome-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.set("horizontal", forKey: ProgramActivityPreferences.tabStyleKey)
+        defer { defaults.removePersistentDomain(forName: suite) }
         let manager = TerminalWindowManager(registry: TerminalSessionRegistry())
+        manager.makeWindow = {
+            TerminalWindowController(group: $0, manager: manager, defaults: defaults)
+        }
+        defer { manager.makeWindow = nil }
         let first = TerminalTab(startsProcesses: false)
         let group = manager.newGroup(tab: first)
         manager.rename(group, to: "TabSpec")
@@ -303,7 +311,15 @@ struct TabStripIntegrationTests {
 
     @Test(arguments: ["TabSpec", String(repeating: "Wide ", count: 20)])
     func renameCommandsAndContextMenusUseInlineEditors(initialGroupName: String) throws {
+        let suite = "InlineEditors-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.set("horizontal", forKey: ProgramActivityPreferences.tabStyleKey)
+        defer { defaults.removePersistentDomain(forName: suite) }
         let manager = TerminalWindowManager(registry: TerminalSessionRegistry())
+        manager.makeWindow = {
+            TerminalWindowController(group: $0, manager: manager, defaults: defaults)
+        }
+        defer { manager.makeWindow = nil }
         let tab = TerminalTab(startsProcesses: false)
         let group = manager.newGroup(tab: tab)
         manager.rename(group, to: initialGroupName)

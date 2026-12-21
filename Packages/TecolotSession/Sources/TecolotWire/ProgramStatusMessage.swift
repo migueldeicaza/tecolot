@@ -15,16 +15,20 @@ public struct ProgramStatusMessage: WireMessage {
     public var outputSerial: UInt64 = 0
     /// The legacy report version used for seen completion clearing; old senders omit it.
     public var progressReportTime: UInt64 = 0
+    /// The PTY foreground process group when the latest OSC 7501 status report arrived
+    /// (0 when omitted by an older helper, unavailable, or cleared by `dropTransient()`).
+    public var foregroundGroup: Int32 = 0
 
     /// Builds an optional status snapshot without consuming frame credits.
     public init(
         records: [WireProgramStatus], uses7501: Bool = true, resetSerial: UInt64 = 0,
-        progress: WireProgress? = nil
+        progress: WireProgress? = nil, foregroundGroup: Int32 = 0
     ) {
         self.records = records
         self.uses7501 = uses7501
         self.resetSerial = resetSerial
         self.progress = progress
+        self.foregroundGroup = foregroundGroup
     }
     /// Decodes bounded fields and optional trailing extensions for protocol-v1 compatibility.
     public init(from reader: inout WireReader) throws(WireError) {
@@ -36,6 +40,7 @@ public struct ProgramStatusMessage: WireMessage {
         progress = try reader.bool() ? WireProgress(from: &reader) : nil
         outputSerial = reader.isAtEnd ? 0 : try reader.u64()
         progressReportTime = reader.isAtEnd ? 0 : try reader.u64()
+        foregroundGroup = reader.isAtEnd ? 0 : Int32(clamping: try reader.svarint())
     }
     /// Encodes this optional message or record; message delivery is capability gated.
     public func encode(to writer: inout WireWriter) {
@@ -48,6 +53,9 @@ public struct ProgramStatusMessage: WireMessage {
         progress?.encode(to: &writer)
         writer.u64(outputSerial)
         writer.u64(progressReportTime)
+        if foregroundGroup != 0 {
+            writer.svarint(Int64(foregroundGroup))
+        }
     }
 }
 

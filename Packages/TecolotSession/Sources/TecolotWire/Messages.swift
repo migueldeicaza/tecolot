@@ -1888,12 +1888,22 @@ public struct SessionInfoMessage: WireMessage, Hashable {
     public var shellName: String
     public var foreground: WireProcess?
     public var hasChildren: Bool
+    /// Ordered foreground candidates (at most 4) selected by `ForegroundJobSelector`.
+    /// Empty when sent by an older helper or in `.background` reporting mode.
+    public var candidates: [ProcessFacts]
 
-    public init(shellPID: Int32, shellName: String, foreground: WireProcess?, hasChildren: Bool) {
+    public init(
+        shellPID: Int32,
+        shellName: String,
+        foreground: WireProcess?,
+        hasChildren: Bool,
+        candidates: [ProcessFacts] = []
+    ) {
         self.shellPID = shellPID
         self.shellName = shellName
         self.foreground = foreground
         self.hasChildren = hasChildren
+        self.candidates = candidates
     }
 
     public init(from reader: inout WireReader) throws(WireError) {
@@ -1907,6 +1917,13 @@ public struct SessionInfoMessage: WireMessage, Hashable {
             )
         }
         hasChildren = try reader.bool()
+        if !reader.isAtEnd {
+            candidates = try reader.array(limit: ProcessFacts.maxCandidates) { reader throws(WireError) in
+                try ProcessFacts(from: &reader)
+            }
+        } else {
+            candidates = []
+        }
     }
 
     public func encode(to writer: inout WireWriter) {
@@ -1919,6 +1936,11 @@ public struct SessionInfoMessage: WireMessage, Hashable {
             writer.string(foreground.path)
         }
         writer.bool(hasChildren)
+        if !candidates.isEmpty {
+            writer.array(candidates) { writer, candidate in
+                candidate.encode(to: &writer)
+            }
+        }
     }
 }
 

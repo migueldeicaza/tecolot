@@ -33,6 +33,7 @@ final class ShortcutRecorderController {
         liveModifiers = []
         validationMessage = nil
         store.isRecording = true
+        GlobalHotkeyManager.shared.setSuspended(true, reason: "appShortcutRecorder")
 
         let targetWindow = window ?? activeRecorderView?.window ?? NSApp.keyWindow
         resignTextFocusIfNeeded(in: targetWindow)
@@ -86,9 +87,13 @@ final class ShortcutRecorderController {
         observedWindow = nil
         initialFirstResponder = nil
         activeRecorderView = nil
+        let wasRecording = recordingActionID != nil
         recordingActionID = nil
         liveModifiers = []
         activeStore?.isRecording = false
+        if wasRecording {
+            GlobalHotkeyManager.shared.setSuspended(false, reason: "appShortcutRecorder")
+        }
         if clearMessage {
             validationMessage = nil
         }

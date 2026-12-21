@@ -12,14 +12,26 @@ import SwiftTerm
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// The time that a launch which is not a default launch (for example, a
+    /// launch to perform a service) gets to deliver its request before the
+    /// startup window opens.
+    private static let launchRequestGracePeriod: DispatchTimeInterval = .seconds(1)
+
     private var didEnsureStartupWindow = false
+    /// False when the app was launched to perform a service, to open a
+    /// document or for another request, not as a plain launch.
+    private var isDefaultLaunch = true
+    private let folderServiceProvider = FolderServiceProvider()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
+        isDefaultLaunch = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
+        NSApp.servicesProvider = folderServiceProvider
         _ = SecureKeyboardEntry.shared
         CrashReporting.finishLaunch()
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
             DetachedSessionNotifications.shared.start()
+            QuickTerminalController.shared.start()
         }
         // Do not wait for the activation: an app that starts in the
         // background (after a log in, or opened by another app) must restore
@@ -39,22 +51,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         didEnsureStartupWindow = true
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+            folderServiceProvider.finishStartup()
             return
         }
 
         DispatchQueue.main.async { [weak self] in
-            let hasTerminalWindow = NSApp.windows.contains { window in
-                !TerminalSessionRegistry.shared.controllers(for: window).isEmpty
+            guard let self else {
+                return
             }
+            let hasTerminalWindow = Self.hasTerminalWindow()
             // The windows of the last quit come back as they were. AppKit
             // restores no terminal window (see registerWindowIfAvailable).
             // These windows do not activate the app (LaunchSpec.activate).
             let restored = RestoreStore.shared.restore()
+            // Folders that a service sent during the launch open now, on
+            // top of the restored windows.
+            folderServiceProvider.finishStartup()
             guard !hasTerminalWindow, !restored else {
                 return
             }
-            self?.openStartupWindow()
+            guard !isDefaultLaunch else {
+                openStartupWindowIfNoTerminalWindow()
+                return
+            }
+            // The request of a service launch can arrive after this point.
+            // Wait for it, so that the request opens the only window.
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.launchRequestGracePeriod) { [weak self] in
+                self?.openStartupWindowIfNoTerminalWindow()
+            }
         }
+    }
+
+    private static func hasTerminalWindow() -> Bool {
+        NSApp.windows.contains { window in
+            !(window is QuickTerminalPanel)
+                && !TerminalSessionRegistry.shared.controllers(for: window).isEmpty
+        }
+    }
+
+    private func openStartupWindowIfNoTerminalWindow() {
+        guard !Self.hasTerminalWindow() else {
+            return
+        }
+        openStartupWindow()
     }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
@@ -76,6 +115,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             WindowOpener.openWindow(spec: $0)
         }
         return false
+    }
+
+    /// Adds the New Window items to the Dock menu.
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        menu.addItem(ClosureMenuItem("Toggle Quick Terminal") {
+            QuickTerminalController.shared.toggle()
+        })
+        menu.addItem(.separator())
+        menu.addItem(ClosureMenuItem("New Window") {
+            WindowOpener.openNewWindow()
+        })
+
+        let profiles = AppModel.shared.profiles.profiles
+        if !profiles.isEmpty {
+            let profileItem = NSMenuItem(title: "New Window with Profile", action: nil, keyEquivalent: "")
+            let submenu = NSMenu()
+            for profile in profiles {
+                submenu.addItem(ClosureMenuItem(profile.name) {
+                    WindowOpener.openNewWindow(profileID: profile.id)
+                })
+            }
+            profileItem.submenu = submenu
+            menu.addItem(profileItem)
+        }
+        return menu
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -113,6 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        QuickTerminalController.shared.shutdown()
         SecureKeyboardEntry.shared.disableForTermination()
         RemoteHosts.shared.shutdown()
     }
@@ -574,12 +640,14 @@ struct TecolotApp: App {
     private let model = AppModel.shared
 
     init() {
-        UserDefaults.standard.register(defaults: [
+        var defaults: [String: Any] = [
             TabSelectionCommands.useCommandDigitsForTabsKey: TabSelectionCommands.useCommandDigitsForTabsDefault,
             StartupGroups.startupModeKey: StartupGroups.startupModeDefault,
             TerminalSessionController.useMetalRendererKey: TerminalSessionController.useMetalRendererDefault,
             InsertPathHistory.showsRecentPathsKey: InsertPathHistory.showsRecentPathsDefault
-        ])
+        ]
+        defaults.merge(QuickTerminalSettings.defaultRegistration) { _, new in new }
+        UserDefaults.standard.register(defaults: defaults)
     }
 
     var body: some Scene {

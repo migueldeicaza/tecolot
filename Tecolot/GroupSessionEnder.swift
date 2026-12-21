@@ -1,5 +1,6 @@
 import AppKit
 import SwiftTerm
+import TecolotProcessInfo
 import TecolotSessionClient
 import TecolotSessionDirectory
 import TecolotWire
@@ -65,9 +66,11 @@ enum GroupSessionEnder {
                     let kind: RestorePaneKind = controller.remoteDestination != nil ? .remote : (controller.isPersistent ? .persistent : .local)
                     let sessionID = controller.persistentSessionID ?? saved?.sessionID
                     let local = kind == .local ? TerminalClosePolicy.state(for: controller) : nil
+                    let fallbackProgram = controller.panePresentation.program?.localPath
+                        ?? controller.panePresentation.program?.display
                     let program = local?.hasRunningTask == true
-                        ? localProgram(descriptor: controller.terminal?.process?.childfd, fallback: controller.panePresentation.executablePath)
-                        : controller.panePresentation.executablePath
+                        ? localProgram(descriptor: controller.terminal?.process?.childfd, fallback: fallbackProgram)
+                        : fallbackProgram
                     return Pane(
                         id: controller.id,
                         label: "\(tab.title) › \(controller.panePresentation.title)",

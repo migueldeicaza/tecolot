@@ -46,6 +46,38 @@ final class TabSelectionSurfaceView: NSView {
         }
     }
 
+    /// Elevates or settles the selection capsule shadow during an interactive sidebar drag.
+    func setDragElevated(_ elevated: Bool, key: Bool, dark: Bool, animated: Bool) {
+        guard let layer else {
+            return
+        }
+        let targetOpacity: Float = elevated ? (dark ? 0.36 : 0.22) : (key ? 0.14 : 0)
+        let targetRadius: CGFloat = elevated ? 10 : 3.5
+        let targetOffset = elevated ? CGSize(width: 0, height: -3) : CGSize(width: 0, height: -1.5)
+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let group = CAAnimationGroup()
+            group.duration = 0.14
+            group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            let op = CABasicAnimation(keyPath: "shadowOpacity")
+            op.fromValue = layer.presentation()?.shadowOpacity ?? layer.shadowOpacity
+            op.toValue = targetOpacity
+            let rad = CABasicAnimation(keyPath: "shadowRadius")
+            rad.fromValue = layer.presentation()?.shadowRadius ?? layer.shadowRadius
+            rad.toValue = targetRadius
+            let off = CABasicAnimation(keyPath: "shadowOffset")
+            off.fromValue = NSValue(size: layer.presentation()?.shadowOffset ?? layer.shadowOffset)
+            off.toValue = NSValue(size: targetOffset)
+            group.animations = [op, rad, off]
+            layer.add(group, forKey: "dragElevation")
+        } else {
+            layer.removeAnimation(forKey: "dragElevation")
+        }
+        layer.shadowColor = NSColor.black.cgColor
+        layer.shadowOpacity = targetOpacity
+        layer.shadowRadius = targetRadius
+        layer.shadowOffset = targetOffset
+    }
+
     func move(to rect: NSRect, animated: Bool) {
         let oldPosition = layer?.presentation()?.position ?? layer?.position
         let oldBounds = layer?.presentation()?.bounds ?? layer?.bounds

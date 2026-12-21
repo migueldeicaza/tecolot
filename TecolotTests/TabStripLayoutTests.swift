@@ -1,4 +1,5 @@
 import AppKit
+import TecolotProcessInfo
 import Testing
 @testable import Tecolot
 
@@ -49,14 +50,6 @@ struct TabStripLayoutTests {
         #expect(layout.insertionIndex(at: 32) == 0)
         #expect(layout.insertionIndex(at: 33) == 1)
         #expect(layout.insertionIndex(at: 10000) == 20)
-    }
-
-    @Test func pasteboardPayloadRoundTripRejectsInvalidOrIncompleteData() throws {
-        let original = TabDropPayload(groupID: UUID(), tabID: UUID())
-        #expect(TabDropPayload.typeName == "com.tirania.tecolot.tab")
-        #expect(TabDropPayload(data: try #require(original.data)) == original)
-        #expect(TabDropPayload(data: Data("{}".utf8)) == nil)
-        #expect(TabDropPayload(data: Data("not json".utf8)) == nil)
     }
 
     @Test func reduceMotionNeverChoosesMovingLayout() {
@@ -117,9 +110,9 @@ struct TabIconStackTests {
             #expect(ProgramGlyphCatalog.entry(forExecutablePath: "/bin/" + command) == ProgramGlyphCatalog.terminal)
         }
         #expect(ProgramGlyphCatalog.entries.allSatisfy {
-            $0.id == "terminal" || TerminalAppIconResolver.fallbackSymbolName(for: $0.id) != "terminal"
-                || TerminalAppIconResolver.brandAssetName(for: $0.id) != nil
-                || !TerminalAppIconResolver.bundleIdentifiers(for: $0.id).isEmpty
+            $0.id == "terminal" || $0.symbol != "terminal"
+                || $0.brandAsset != nil
+                || !$0.bundleIDs.isEmpty
         })
     }
 
@@ -137,10 +130,11 @@ struct TabIconStackTests {
         // Deliberately decode ids only. Reference names, aliases, colors and
         // artwork are not inputs to the application or its catalog.
         let reference = try JSONDecoder().decode([ReferenceID].self, from: Data(contentsOf: Self.referenceCatalogURL))
-        let unsupported = Set(reference.map(\.id).filter {
-            $0 != "terminal" && TerminalAppIconResolver.fallbackSymbolName(for: $0) == "terminal"
-                && TerminalAppIconResolver.brandAssetName(for: $0) == nil
-                && TerminalAppIconResolver.bundleIdentifiers(for: $0).isEmpty
+        let unsupported = Set(reference.map(\.id).filter { id in
+            guard id != "terminal" else { return false }
+            let entry = ProgramGlyphCatalog.entry(forID: id)
+            return entry.id == "terminal"
+                || (entry.symbol == "terminal" && entry.brandAsset == nil && entry.bundleIDs.isEmpty)
         })
         #expect(Set(ProgramGlyphCatalog.entries.map(\.id)).isDisjoint(with: unsupported))
     }
@@ -176,6 +170,62 @@ struct TabIconStackTests {
         #expect(TabStripPreferences.inspectsProcesses(tracking: true, paneCards: true, iconCount: 0))
         #expect(!TabStripPreferences.inspectsProcesses(tracking: true, paneCards: false, iconCount: 0))
         #expect(!TabStripPreferences.inspectsProcesses(tracking: false, paneCards: true, iconCount: 3))
+    }
+
+    @MainActor
+    @Test func iconStackDirectProgramRenderingFollowsCountOrientationAndColorMode() {
+        let programs: [ProgramMatch?] = [
+            ProgramMatch(id: "nvim", display: "Neovim", label: "Neovim", source: .name),
+            ProgramMatch(id: "git", display: "Git", label: "Git", source: .name),
+            ProgramMatch(id: "python", display: "Python", label: "Python", source: .name),
+            ProgramMatch(id: "bun", display: "Bun", label: "Bun", source: .name),
+            nil,
+        ]
+        let none = TerminalTabIconStack.image(
+            programs: programs,
+            preferences: TabStripPreferences(iconCount: 0, colorMode: .always),
+            selected: true,
+            vertical: false
+        )
+        #expect(none.size == .zero)
+
+        let horizontalFive = TerminalTabIconStack.image(
+            programs: programs,
+            preferences: TabStripPreferences(iconCount: 5, colorMode: .always),
+            selected: true,
+            vertical: false
+        )
+        #expect(horizontalFive.size == NSSize(width: 48, height: 24))
+
+        let verticalClamped = TerminalTabIconStack.image(
+            programs: programs,
+            preferences: TabStripPreferences(iconCount: 5, colorMode: .always),
+            selected: true,
+            vertical: true
+        )
+        #expect(verticalClamped.size == NSSize(width: 24, height: 24))
+
+        let activePanes = TerminalTabIconStack.image(
+            programs: programs,
+            preferences: TabStripPreferences(iconCount: 3, colorMode: .activePanes),
+            selected: true,
+            vertical: false
+        )
+        let allColored = TerminalTabIconStack.image(
+            programs: programs,
+            preferences: TabStripPreferences(iconCount: 3, colorMode: .always),
+            selected: true,
+            vertical: false
+        )
+        let monochrome = TerminalTabIconStack.image(
+            programs: programs,
+            preferences: TabStripPreferences(iconCount: 3, colorMode: .never),
+            selected: true,
+            vertical: false
+        )
+        #expect(activePanes.tiffRepresentation != allColored.tiffRepresentation)
+        #expect(activePanes.tiffRepresentation != monochrome.tiffRepresentation)
+        #expect(allColored.tiffRepresentation != monochrome.tiffRepresentation)
     }
 }
 

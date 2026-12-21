@@ -17,6 +17,7 @@ public final class ProgramStatusTracker: Sendable {
         var wasAlternate: Bool?
         var progress: WireProgress?
         var progressReportTime: UInt64 = 0
+        var foregroundGroup: Int32 = 0
         var lastTime: UInt64 = 0
         var hasExited = false
     }
@@ -53,7 +54,10 @@ public final class ProgramStatusTracker: Sendable {
             }
             var snapshot = ProgramStatusMessage(
                 records: inherited,
-                uses7501: value.uses7501, resetSerial: value.resetSerial, progress: value.progress
+                uses7501: value.uses7501,
+                resetSerial: value.resetSerial,
+                progress: value.progress,
+                foregroundGroup: value.foregroundGroup
             )
             snapshot.progressReportTime = value.progressReportTime
             return snapshot
@@ -62,10 +66,20 @@ public final class ProgramStatusTracker: Sendable {
 
     /// Reconciles SwiftTerm's ordered store while preserving report times on untouched ids.
     /// Future native states are ignored instead of crashing every session in the helper.
-    public func receive(_ records: [TerminalProgramStatus], now: Date = Date(), isReport: Bool = true) {
+    public func receive(
+        _ records: [TerminalProgramStatus],
+        now: Date = Date(),
+        isReport: Bool = true,
+        foregroundGroup: Int32 = 0
+    ) {
         state.withLock { value in
             if !records.isEmpty {
                 value.uses7501 = true
+                if isReport, foregroundGroup > 0 {
+                    value.foregroundGroup = foregroundGroup
+                }
+            } else if isReport {
+                value.foregroundGroup = 0
             }
             let previous = Dictionary(uniqueKeysWithValues: value.raw.map {
                 ($0.id, $0)
@@ -207,6 +221,7 @@ public final class ProgramStatusTracker: Sendable {
             value.suppressed = [:]
             value.progress = nil
             value.progressReportTime = 0
+            value.foregroundGroup = 0
             value.uses7501 = false
             value.hasExited = false
             value.resetSerial &+= 1
@@ -232,6 +247,7 @@ public final class ProgramStatusTracker: Sendable {
             if value.progress?.state != 2 {
                 value.progress = nil
             }
+            value.foregroundGroup = 0
         }
     }
 

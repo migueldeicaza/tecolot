@@ -25,7 +25,8 @@ struct FileCommands: Commands {
     }
 
     private var closeTitle: String {
-        owner != nil && (commandState.controller?.workspace?.paneCount ?? 0) > 1 ? "Close Pane" : "Close"
+        (owner != nil || target?.window is QuickTerminalPanel)
+            && (commandState.controller?.workspace?.paneCount ?? 0) > 1 ? "Close Pane" : "Close"
     }
 
     var body: some Commands {
@@ -33,7 +34,7 @@ struct FileCommands: Commands {
 
         CommandGroup(replacing: .newItem) {
             Button("New Window") {
-                WindowOpener.openWindow(spec: LaunchSpec())
+                WindowOpener.openNewWindow()
             }
             .appShortcut(.newWindow, store: shortcuts)
 
@@ -56,7 +57,7 @@ struct FileCommands: Commands {
             Menu("New Window with Profile") {
                 ForEach(profiles.profiles) { profile in
                     Button(profile.name) {
-                        WindowOpener.openWindow(spec: LaunchSpec(profileID: profile.id))
+                        WindowOpener.openNewWindow(profileID: profile.id)
                     }
                 }
             }
@@ -82,7 +83,7 @@ struct FileCommands: Commands {
                 .appShortcut(.newPersistentTab, store: shortcuts)
 
                 Button("New Persistent Window") {
-                    var spec = LaunchSpec()
+                    var spec = WindowOpener.inheritedWindowSpec()
                     spec.persistent = true
                     WindowOpener.openWindow(spec: spec)
                 }
@@ -151,16 +152,22 @@ struct FileCommands: Commands {
             Divider()
 
             Button("Go to Directory…") {
-                owner?.openCommandPalette(scope: .directoryPicker(initialPath: nil))
+                if let owner {
+                    owner.openCommandPalette(scope: .directoryPicker(initialPath: nil))
+                } else if target?.window is QuickTerminalPanel {
+                    QuickTerminalController.shared.openCommandPalette(scope: .directoryPicker(initialPath: nil))
+                }
             }
             .appShortcut(.goToDirectory, store: shortcuts)
-            .disabled(owner == nil)
+            .disabled(owner == nil && !(target?.window is QuickTerminalPanel))
         }
 
         CommandGroup(replacing: .saveItem) {
             Button(closeTitle) {
                 if let owner {
                     owner.requestCloseSelectedPane()
+                } else if target?.window is QuickTerminalPanel {
+                    commandState.controller?.requestClose()
                 } else {
                     target?.window.performClose(nil)
                 }
@@ -177,7 +184,11 @@ struct FileCommands: Commands {
             .disabled(owner == nil)
 
             Button("Close Window") {
-                target?.window.performClose(nil)
+                if target?.window is QuickTerminalPanel {
+                    QuickTerminalController.shared.closeWindow()
+                } else {
+                    target?.window.performClose(nil)
+                }
             }
             .appShortcut(.closeWindow, store: shortcuts)
             .disabled(target == nil)
@@ -197,6 +208,9 @@ struct FileCommands: Commands {
 
     private func registerSessionBrowser() {
         SessionBrowserPresentation.open = {
+            if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+                NSApp.activate(ignoringOtherApps: true)
+            }
             openWindow(id: SessionBrowserWindowID.value)
         }
     }

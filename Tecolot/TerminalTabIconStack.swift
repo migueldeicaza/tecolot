@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import TecolotProcessInfo
 
 /// Draws a pane fan or vertical deck in focus order, with the front card last.
 @MainActor
@@ -34,22 +35,49 @@ enum TerminalTabIconStack {
             liveIDs: panes.map(\.id),
             limit: vertical ? min(3, preferences.iconCount) : preferences.iconCount
         )
-        let paths = ids.compactMap { id in
+        let programs = ids.compactMap { id in
             panes.first {
                 $0.id == id
             }
         }.map {
-            $0.programStatus.tabStatus.app ?? $0.panePresentation.executablePath
+            $0.panePresentation.program
         }
-        let entries = paths.map {
-            ProgramGlyphCatalog.entry(forExecutablePath: $0)
+        return image(
+            programs: programs,
+            preferences: preferences,
+            selected: selected,
+            appearance: appearance,
+            scale: scale,
+            showsProgress: showsProgress,
+            vertical: vertical
+        )
+    }
+
+    static func image(
+        programs: [ProgramMatch?],
+        preferences: TabStripPreferences = TabStripPreferences(),
+        selected: Bool = true,
+        appearance: NSAppearance? = nil,
+        scale: CGFloat = 2,
+        showsProgress: Bool = false,
+        vertical: Bool = false
+    ) -> NSImage {
+        let limit = vertical ? min(3, preferences.iconCount) : preferences.iconCount
+        let visiblePrograms = Array(programs.prefix(max(0, min(5, limit))))
+        guard !visiblePrograms.isEmpty else {
+            return NSImage(size: .zero)
+        }
+        let entries = visiblePrograms.map {
+            ProgramGlyphCatalog.entry(for: $0)
         }
         let dark = appearance?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let colored = entries.indices.map {
             preferences.colorsTile(selected: selected, index: $0)
         }
-        let identities = zip(entries, paths).map { entry, path in
-            entry.id == ProgramGlyphCatalog.terminal.id ? "terminal:\(path ?? "")" : entry.id
+        let identities = visiblePrograms.map { program -> String in
+            let id = program?.id ?? ProgramGlyphCatalog.terminal.id
+            let bundlePath = TerminalAppIconResolver.shared.enclosingAppBundlePath(for: program?.localPath) ?? ""
+            return bundlePath.isEmpty ? id : "\(id):\(bundlePath)"
         }
         let effectiveScale = max(1, scale.rounded(.up))
         let pie = showsProgress
@@ -57,10 +85,8 @@ enum TerminalTabIconStack {
         if let image = cache.object(forKey: key) {
             return image
         }
-        let resolvedGlyphs: [TerminalAppIconResolver.TabGlyph] = zip(entries, paths).map { entry, path in
-            entry.id == ProgramGlyphCatalog.terminal.id
-                ? TerminalAppIconResolver.shared.resolvedTabIcon(forExecutablePath: path)
-                : TerminalAppIconResolver.shared.resolvedTabGlyph(for: entry.id)
+        let resolvedGlyphs: [TerminalAppIconResolver.TabGlyph] = visiblePrograms.map { program in
+            TerminalAppIconResolver.shared.resolvedTabIcon(for: program)
         }
         let size = NSSize(
             width: entries.isEmpty ? 0 : (vertical ? 24 : 24 + CGFloat(entries.count - 1) * 6),
@@ -119,6 +145,8 @@ enum TerminalTabIconStack {
 
                 if !(index == 0 && pie) && resolved.isAppIcon {
                     drawAppIcon(resolved.image, in: interiorRect, grayscale: !isColored)
+                } else if !(index == 0 && pie), isColored, let art = resolved.tileArt {
+                    drawTileArt(art, in: interiorRect)
                 } else {
                     let topColor = background.blended(withFraction: 0.14, of: .white) ?? background
                     let bottomColor = background.blended(withFraction: 0.10, of: .black) ?? background
@@ -295,6 +323,26 @@ enum TerminalTabIconStack {
                 hints: [.interpolation: NSImageInterpolation.high.rawValue]
             )
         }
+    }
+
+    /// Draws full-bleed tile artwork so that it covers the clipped tile interior.
+    /// The artwork keeps its aspect ratio; a shorter rear card crops the top and bottom.
+    private static func drawTileArt(_ art: NSImage, in interior: NSRect) {
+        let fill = max(interior.width / art.size.width, interior.height / art.size.height)
+        let size = NSSize(width: art.size.width * fill, height: art.size.height * fill)
+        art.draw(
+            in: NSRect(
+                x: interior.midX - size.width / 2,
+                y: interior.midY - size.height / 2,
+                width: size.width,
+                height: size.height
+            ),
+            from: .zero,
+            operation: .sourceOver,
+            fraction: 1,
+            respectFlipped: true,
+            hints: [.interpolation: NSImageInterpolation.high.rawValue]
+        )
     }
 
     /// Draws an installed macOS `.app` icon full-bleed inside the clipped tile interior,

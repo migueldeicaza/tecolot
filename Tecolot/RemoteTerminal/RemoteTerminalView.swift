@@ -99,6 +99,8 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     private var tracksSelectionDrag = false
     /// The pasteboard for Copy and for copy on selection. Tests set a private one.
     var selectionPasteboard: NSPasteboard = .general
+    /// The pasteboard checked by `paste(_:)` and menu validation. Tests can override this.
+    var pastePasteboard: NSPasteboard = .general
     /// Reads the "Copy on selection" setting at the end of each selection
     /// gesture, thus a change of the setting applies to open panes at once.
     var copyOnSelectEnabled: () -> Bool = {
@@ -119,6 +121,9 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     private var pressedLink: String?
     /// Overrides `TerminalLinkRequest.openDefault()` in tests.
     var openLinkHandler: ((TerminalLinkRequest) -> Void)?
+    var fileDropShellResolver = TerminalShellResolver()
+    /// Test hook to observe or intercept dropped file text before sending to `session.paste`.
+    var fileDropPasteHandler: ((String) -> Void)?
 
     init(session: RemoteSession, font: NSFont) {
         self.session = session
@@ -144,6 +149,7 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         inputShade.frame = bounds
         inputShade.isHidden = true
         addSubview(scroller)
+        registerForDraggedTypes(TerminalFileDrop.draggedTypes)
     }
 
     @available(*, unavailable)
@@ -208,7 +214,7 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         super.viewDidMoveToWindow()
         sessionController?.surfaceDidMoveToWindow()
         source.displayScale = CGFloat(displayScale) / 100
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes(TerminalFileDrop.draggedTypes)
         sessionController?.connectIfWindowVisible()
         updatePointerFlagsFollowing()
         if let window {
@@ -716,13 +722,18 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
 
     // MARK: File drops
 
+    private var canDeliverLocalInput: Bool {
+        remoteDestination == nil
+            && remoteInputEnabled
+            && session.state.connected
+            && session.state.exitStatus == nil
+    }
+
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        guard
-            remoteDestination != nil, sender.draggingSourceOperationMask.contains(.copy),
-            TerminalFileDrop.hasFileURLs(in: sender.draggingPasteboard) else {
+        if remoteDestination == nil, !canDeliverLocalInput {
             return []
         }
-        return .copy
+        return TerminalFileDrop.dragOperation(for: sender)
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
@@ -730,22 +741,89 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     }
 
     override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        draggingEntered(sender) == .copy
+        !draggingEntered(sender).isEmpty
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        guard draggingEntered(sender) == .copy else {
+        guard !draggingEntered(sender).isEmpty else {
             return false
         }
-        let alert = NSAlert()
-        alert.messageText = "Files cannot be dropped into a remote session."
-        alert.addButton(withTitle: "OK")
-        if let window {
-            alert.beginSheetModal(for: window)
-        } else {
-            alert.runModal()
+        if remoteDestination != nil {
+            let alert = NSAlert()
+            alert.messageText = "Files cannot be dropped into a remote session."
+            alert.addButton(withTitle: "OK")
+            if let window {
+                alert.beginSheetModal(for: window)
+            } else {
+                alert.runModal()
+            }
+            return false
         }
-        return false
+        return insertDroppedFiles(from: sender.draggingPasteboard)
+    }
+
+    @discardableResult
+    func insertDroppedFiles(from pasteboard: NSPasteboard) -> Bool {
+        guard canDeliverLocalInput else {
+            return false
+        }
+        guard TerminalFileDrop.canAcceptDrop(from: pasteboard) else {
+            return false
+        }
+        let dialect = resolvedFileDropDialect()
+        guard let text = TerminalFileDrop.dropText(from: pasteboard, dialect: dialect) else {
+            return false
+        }
+        if window?.makeFirstResponder(self) == true {
+            sessionController?.didBecomeFocused()
+        }
+        if let fileDropPasteHandler {
+            fileDropPasteHandler(text)
+        } else {
+            deliverPaste(text)
+        }
+        return true
+    }
+
+    func resolvedFileDropDialect() -> TerminalShellDialect {
+        let info = session.state.info
+        let infoShellPID = pid_t(info?.shellPID ?? 0)
+        let shellPID = infoShellPID > 0 ? infoShellPID : pid_t(sessionController?.persistentShellPID ?? 0)
+        let infoTrackingEnabled = sessionController?.remoteInfoMode != .off
+
+        // Prefer the live kernel TTY foreground process group (`e_tpgid`) so shell switches
+        // (e.g. starting `nu` from `zsh`) take effect immediately without helper polling lag.
+        if shellPID > 0,
+           let foregroundGroup = fileDropShellResolver.processInspector.ttyForegroundProcessGroup(for: shellPID),
+           foregroundGroup > 0 {
+            return fileDropShellResolver.dialect(forProcessID: foregroundGroup)
+        }
+
+        if infoTrackingEnabled, let foreground = info?.foreground {
+            let fallback = !foreground.path.isEmpty ? foreground.path : foreground.name
+            if foreground.pid > 0 {
+                return fileDropShellResolver.dialect(
+                    forProcessID: pid_t(foreground.pid),
+                    fallbackCommand: fallback
+                )
+            }
+            if !fallback.isEmpty {
+                return TerminalShellResolver.dialect(forCommand: fallback)
+            }
+        }
+
+        guard shellPID > 0 else {
+            return .unknown
+        }
+        let liveHasChildren = fileDropShellResolver.processInspector.hasChildren(shellPID)
+        let reportedHasChildren = infoTrackingEnabled && (info?.hasChildren ?? false)
+        guard !liveHasChildren, !reportedHasChildren else {
+            return .unknown
+        }
+        return fileDropShellResolver.dialect(
+            forProcessID: shellPID,
+            fallbackCommand: info?.shellName
+        )
     }
 
     // MARK: Scroll bar
@@ -1190,14 +1268,34 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         mouseCell(at: convert(event.locationInWindow, from: nil))
     }
 
-    private func mouseCell(at point: NSPoint) -> (column: Int, row: Int, pixelX: Int, pixelY: Int) {
-        let cell = cell(at: point)
+    static func sanitizedPixelCoordinate(_ offset: CGFloat, scale: CGFloat) -> Int {
+        guard offset.isFinite, scale.isFinite, scale > 0 else {
+            return 0
+        }
+        let scaled = max(0, offset) * scale
+        guard scaled.isFinite, scaled < CGFloat(Int.max).nextDown else {
+            return Int.max
+        }
+        return Int(scaled)
+    }
+
+    func mouseCell(at point: NSPoint) -> (column: Int, row: Int, pixelX: Int, pixelY: Int) {
+        let safePoint = NSPoint(
+            x: point.x.isFinite ? min(max(point.x, -1e9), 1e9) : 0,
+            y: point.y.isFinite ? min(max(point.y, -1e9), 1e9) : 0
+        )
+        let cell = cell(at: safePoint)
         let state = session.state
         let scale = window?.backingScaleFactor ?? 1
         let row = min(cell.row, max(0, state.rows - 1))
         // In bidi rows the clicked (visual) column shows another logical column.
         let column = logicalColumn(forVisualColumn: min(cell.column, max(0, state.columns - 1)), row: row)
-        return (column, row, Int(max(0, point.x) * scale), Int(max(0, bounds.height - point.y) * scale))
+        return (
+            column,
+            row,
+            Self.sanitizedPixelCoordinate(point.x, scale: scale),
+            Self.sanitizedPixelCoordinate(bounds.height - point.y, scale: scale)
+        )
     }
 
     /// Mouse events go to the program when it requests them, the view
@@ -1260,6 +1358,10 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     }
 
     override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard point.x.isFinite, point.y.isFinite else {
+            return
+        }
         window?.makeFirstResponder(self)
         pressedButtons.remove(.left)
         pressedLink = nil
@@ -1267,8 +1369,8 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         gestureStartSelection = (selectionAnchor, selectionHead)
         selectionDragStarted = false
         tracksSelectionDrag = false
-        let cell = mouseCell(event)
-        pressLocation = (convert(event.locationInWindow, from: nil), cell.column, cell.row)
+        let cell = mouseCell(at: point)
+        pressLocation = (point, cell.column, cell.row)
         // Command-click opens a hyperlink, as in a local pane, also while
         // the program reads the mouse.
         if event.modifierFlags.contains(.command), event.clickCount == 1 {
@@ -1300,6 +1402,10 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     }
 
     override func mouseDragged(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard point.x.isFinite, point.y.isFinite else {
+            return
+        }
         if pressedLink != nil {
             return
         }
@@ -1310,9 +1416,8 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         guard tracksSelectionDrag, selectionAnchor != nil else {
             return
         }
-        let point = convert(event.locationInWindow, from: nil)
         if !selectionDragStarted {
-            let cell = mouseCell(event)
+            let cell = mouseCell(at: point)
             guard isSelectionDrag(to: point, column: cell.column, row: cell.row) else {
                 return
             }
@@ -1326,7 +1431,7 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         if point.y < 0 {
             session.scroll(by: 1)
         }
-        let cell = mouseCell(event)
+        let cell = mouseCell(at: point)
         selectionHead = Position(col: cell.column, row: Int(session.state.displayTop) + cell.row)
         updateSelection()
     }
@@ -1510,7 +1615,12 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
     }
 
     func makeContextMenu(pasteboard: NSPasteboard = .general) -> NSMenu {
-        TerminalContextMenu.make(target: self, hasSelection: selectionActive, pasteboard: pasteboard)
+        TerminalContextMenu.make(
+            target: self,
+            hasSelection: selectionActive,
+            pasteboard: pasteboard,
+            allowsDroppedPaste: canDeliverLocalInput
+        )
     }
 
     @objc func splitRight(_ sender: Any?) {
@@ -1902,10 +2012,20 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         applyPointer(at: point, modifiers: modifiers)
     }
 
+    /// Returns the active pointer cursor. Tests replace this closure alongside
+    /// `applyPointerCursor` so concurrent test windows or the real desktop
+    /// pointer cannot overwrite process-global `NSCursor.current`.
+    var currentPointerCursor: () -> NSCursor = { NSCursor.current }
+
+    /// Applies a new pointer cursor. Tests replace this closure alongside
+    /// `currentPointerCursor` to observe cursor updates without relying on
+    /// process-global `NSCursor.current`.
+    var applyPointerCursor: (NSCursor) -> Void = { $0.set() }
+
     private func applyPointer(at point: NSPoint, modifiers: NSEvent.ModifierFlags? = nil) {
         let cursor = pointerCursor(at: point, modifiers: modifiers ?? heldModifierFlags())
-        if NSCursor.current != cursor {
-            cursor.set()
+        if currentPointerCursor() != cursor {
+            applyPointerCursor(cursor)
         }
     }
 
@@ -2481,9 +2601,36 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         guard remoteInputEnabled else {
             return
         }
-        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
+        if canDeliverLocalInput, TerminalFileDrop.hasFileURLs(in: pastePasteboard) {
+            let dialect = resolvedFileDropDialect()
+            if let text = TerminalFileDrop.text(from: pastePasteboard, dialect: dialect) {
+                deliverDroppedPaste(text)
+                return
+            }
+        }
+        if let text = pastePasteboard.string(forType: .string), !text.isEmpty {
+            deliverPaste(text)
             return
         }
+        guard canDeliverLocalInput, TerminalFileDrop.hasImageData(in: pastePasteboard) else {
+            return
+        }
+        let dialect = resolvedFileDropDialect()
+        guard let text = TerminalFileDrop.imageText(from: pastePasteboard, dialect: dialect) else {
+            return
+        }
+        deliverDroppedPaste(text)
+    }
+
+    private func deliverDroppedPaste(_ text: String) {
+        if let fileDropPasteHandler {
+            fileDropPasteHandler(text)
+        } else {
+            deliverPaste(text)
+        }
+    }
+
+    private func deliverPaste(_ text: String) {
         keyboardRouter.textWillBePasted()
         followAfterInput()
         session.paste(text) { [weak self] result in
@@ -2531,7 +2678,13 @@ final class RemoteTerminalView: TerminalRenderView, NSTextInputClient, NSMenuIte
         case #selector(copy(_:)):
             return selectionActive
         case #selector(paste(_:)):
-            return remoteInputEnabled && NSPasteboard.general.string(forType: .string) != nil
+            guard remoteInputEnabled else {
+                return false
+            }
+            if pastePasteboard.string(forType: .string) != nil {
+                return true
+            }
+            return canDeliverLocalInput && TerminalFileDrop.canAcceptDrop(from: pastePasteboard)
         case #selector(splitRight(_:)), #selector(splitLeft(_:)), #selector(splitDown(_:)), #selector(splitUp(_:)):
             return sessionController?.workspace != nil
         case #selector(resetTerminal(_:)):

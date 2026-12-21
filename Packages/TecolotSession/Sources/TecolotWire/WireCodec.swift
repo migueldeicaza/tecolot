@@ -302,8 +302,8 @@ public struct WireReader: Sendable {
         return value
     }
 
-    public mutating func optionalString() throws(WireError) -> String? {
-        try bool() ? try string() : nil
+    public mutating func optionalString(limit: Int = WireReader.defaultMaximumLength) throws(WireError) -> String? {
+        try bool() ? try string(limit: limit) : nil
     }
 
     /// Returns a reader limited to a length-prefixed nested payload and skips it.

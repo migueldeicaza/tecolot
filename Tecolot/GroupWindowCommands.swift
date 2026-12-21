@@ -14,13 +14,21 @@ struct GroupWindowCommands: Commands {
         target?.terminal
     }
 
+    private var isQuickTerminalTarget: Bool {
+        target?.window is QuickTerminalPanel
+    }
+
     var body: some Commands {
         CommandGroup(after: .toolbar) {
             Button("Command Palette…") {
-                owner?.toggleCommandPalette()
+                if let owner {
+                    owner.toggleCommandPalette()
+                } else if isQuickTerminalTarget {
+                    QuickTerminalController.shared.toggleCommandPalette()
+                }
             }
             .appShortcut(.commandPalette, store: shortcuts)
-            .disabled(owner == nil)
+            .disabled(owner == nil && !isQuickTerminalTarget)
             Divider()
             Toggle("Show Pane Headers", isOn: $showPaneHeaders)
                 .appShortcut(.showPaneHeaders, store: shortcuts)
@@ -46,6 +54,10 @@ struct GroupWindowCommands: Commands {
             .disabled(owner == nil)
         }
         CommandGroup(after: .windowArrangement) {
+            Button("Toggle Quick Terminal") {
+                QuickTerminalController.shared.toggle()
+            }
+            Divider()
             Button("Activity") {
                 owner?.toggleActivity()
             }
@@ -130,8 +142,6 @@ struct GroupWindowCommands: Commands {
         }
     }
     private func cycle(_ offset: Int) {
-        if let owner {
-            TerminalWindowManager.shared.cycleTab(offset, in: owner.group)
-        }
+        owner?.cycleTab(offset)
     }
 }

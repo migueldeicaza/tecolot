@@ -12,6 +12,7 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [
         .library(name: "TecolotWire", targets: ["TecolotWire"]),
+        .library(name: "TecolotProcessInfo", targets: ["TecolotProcessInfo"]),
         .library(name: "TecolotTransport", targets: ["TecolotTransport"]),
         .library(name: "TecolotSessionDirectory", targets: ["TecolotSessionDirectory"]),
         .library(name: "TecolotSessionHost", targets: ["TecolotSessionHost"]),
@@ -22,7 +23,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/migueldeicaza/SwiftTerm",
-            revision: "48657b624273f8952e8f3f5bd2f46a151b2c8dae"
+            revision: "73aeaec573503a3d81b56565dfc93b52cb68fa17"
         ),
     ],
     targets: [
@@ -30,6 +31,10 @@ let package = Package(
         // Standard library only, so that it builds everywhere the helper runs.
         .target(name: "TecolotWire"),
         .testTarget(name: "TecolotWireTests", dependencies: ["TecolotWire"]),
+
+        // Darwin process facts reader, foreground job selector, and pure program matcher.
+        .target(name: "TecolotProcessInfo", dependencies: ["TecolotWire"]),
+        .testTarget(name: "TecolotProcessInfoTests", dependencies: ["TecolotProcessInfo", "TecolotWire"]),
 
         // Unix sockets, the runtime directory and framed message channels.
         .target(name: "TecolotTransport", dependencies: ["TecolotWire"]),
@@ -41,11 +46,11 @@ let package = Package(
 
         // The headless session: PTY, SwiftTerm Terminal, row versions and frames.
         .target(name: "TecolotSessionHost", dependencies: [
-            "TecolotWire", "TecolotTransport", "TecolotSessionDirectory",
+            "TecolotWire", "TecolotProcessInfo", "TecolotTransport", "TecolotSessionDirectory",
             .product(name: "SwiftTerm", package: "SwiftTerm"),
         ]),
         .testTarget(name: "TecolotSessionHostTests", dependencies: [
-            "TecolotSessionHost", "TecolotSessionDirectory", "TecolotWire", "TecolotTransport",
+            "TecolotSessionHost", "TecolotSessionDirectory", "TecolotWire", "TecolotProcessInfo", "TecolotTransport",
             .product(name: "SwiftTerm", package: "SwiftTerm"),
         ]),
 

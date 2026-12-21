@@ -1,18 +1,62 @@
 import Darwin
 import Foundation
+import TecolotProcessInfo
+
+nonisolated struct TerminalForegroundProcess: Sendable {
+    struct Identity: Hashable, Sendable {
+        let processID: Int32
+        let startSeconds: UInt64
+        let startMicroseconds: UInt64
+    }
+
+    let processID: Int32
+    let startSeconds: UInt64
+    let startMicroseconds: UInt64
+    let executablePath: String?
+    var didExec: Bool? = nil
+
+    var identity: Identity {
+        Identity(processID: processID, startSeconds: startSeconds, startMicroseconds: startMicroseconds)
+    }
+}
 
 enum TerminalShellDialect: CaseIterable, Sendable {
     case bash, zsh, fish, nushell, elvish, unknown
 }
 
-/// Shell detection uses the leader. Icon selection can inspect all group members.
+/// Shell detection uses the leader. Icon selection uses `ForegroundJobSelector`.
 protocol TerminalProcessInspecting {
     func foregroundProcessGroup(for fileDescriptor: Int32) -> pid_t?
+    func ttyForegroundProcessGroup(for processID: pid_t) -> pid_t?
     func executablePath(for processID: pid_t) -> String?
+    func processName(for processID: pid_t) -> String?
+    func workingDirectory(for processID: pid_t) -> String?
+    func processArguments(for processID: pid_t) -> [String]?
+    func hasChildren(_ processID: pid_t) -> Bool
     func foregroundProcesses(in processGroup: pid_t) -> [TerminalForegroundProcess]
 }
 
 extension TerminalProcessInspecting {
+    func ttyForegroundProcessGroup(for processID: pid_t) -> pid_t? {
+        nil
+    }
+
+    func processName(for processID: pid_t) -> String? {
+        nil
+    }
+
+    func workingDirectory(for processID: pid_t) -> String? {
+        nil
+    }
+
+    func processArguments(for processID: pid_t) -> [String]? {
+        nil
+    }
+
+    func hasChildren(_ processID: pid_t) -> Bool {
+        false
+    }
+
     func foregroundProcesses(in processGroup: pid_t) -> [TerminalForegroundProcess] {
         guard let path = executablePath(for: processGroup) else {
             return []
@@ -32,22 +76,29 @@ struct SystemTerminalProcessInspector: TerminalProcessInspecting {
         return processGroup > 0 ? processGroup : nil
     }
 
-    nonisolated func executablePath(for processID: pid_t) -> String? {
+    /// Reads the live controlling-terminal foreground process group (`e_tpgid`) of a local process via `sysctl`.
+    nonisolated func ttyForegroundProcessGroup(for processID: pid_t) -> pid_t? {
         guard processID > 0 else {
             return nil
         }
-        // PROC_PIDPATHINFO_MAXSIZE is defined as 4 * MAXPATHLEN in proc_info.h;
-        // Swift's C importer does not expose that macro.
-        var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        let count = buffer.withUnsafeMutableBytes {
-            proc_pidpath(processID, $0.baseAddress, UInt32($0.count))
-        }
-        guard count > 0 else {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, processID]
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0,
+              size == MemoryLayout<kinfo_proc>.stride
+        else {
             return nil
         }
-        return String(bytes: buffer.prefix(Int(count)).prefix {
-            $0 != 0
-        }, encoding: .utf8)
+        let group = info.kp_eproc.e_tpgid
+        return group > 0 ? group : nil
+    }
+
+    nonisolated func executablePath(for processID: pid_t) -> String? {
+        DarwinProcessSystemAccess().executablePath(of: processID)
+    }
+
+    nonisolated func processName(for processID: pid_t) -> String? {
+        DarwinProcessSystemAccess().bsdInfo(of: processID)?.name
     }
 
     /// True when the process has one or more child processes.
@@ -83,6 +134,10 @@ struct SystemTerminalProcessInspector: TerminalProcessInspecting {
                 return path.isEmpty ? nil : path
             }
         }
+    }
+
+    nonisolated func processArguments(for processID: pid_t) -> [String]? {
+        TerminalSessionController.processArguments(of: processID)
     }
 
     nonisolated func foregroundProcesses(in processGroup: pid_t) -> [TerminalForegroundProcess] {
@@ -141,18 +196,32 @@ struct TerminalShellResolver {
         guard
             let fileDescriptor,
             let processGroup = processInspector.foregroundProcessGroup(for: fileDescriptor),
-            processGroup > 0,
-            let path = processInspector.executablePath(for: processGroup) else {
+            processGroup > 0 else {
             return .unknown
         }
-        switch path.split(separator: "/").last {
+        return dialect(forProcessID: processGroup)
+    }
+
+    func dialect(forProcessID processID: pid_t, fallbackCommand: String? = nil) -> TerminalShellDialect {
+        let inspected = processID > 0
+            ? (processInspector.executablePath(for: processID) ?? processInspector.processName(for: processID))
+            : nil
+        let raw = (inspected?.isEmpty == false ? inspected : nil) ?? fallbackCommand
+        guard let raw, !raw.isEmpty else {
+            return .unknown
+        }
+        return Self.dialect(forCommand: raw)
+    }
+
+    static func dialect(forCommand command: String) -> TerminalShellDialect {
+        switch ProcArgsParser.normalizedCommandName(command) {
         case "bash":
             return .bash
         case "zsh":
             return .zsh
         case "fish":
             return .fish
-        case "nu":
+        case "nu", "nushell":
             return .nushell
         case "elvish":
             return .elvish

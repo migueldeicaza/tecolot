@@ -24,6 +24,9 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
     private(set) var chromeColor = NSColor.windowBackgroundColor
     private var backdropUsesCards = false
     private let resizeHandle = SidebarResizeHandle()
+    /// Topmost non-hit-testing window overlay so lifted sidebar group cards can tilt and cast
+    /// shadows across the sidebar/terminal divider without clipping.
+    let groupDragOverlay = SidebarDragOverlayView(clipsToBounds: false)
     private let defaults: UserDefaults
     private(set) var sidebarPreferences: SidebarPreferences
     private(set) var sidebarTemporarilyRevealed = false
@@ -42,6 +45,13 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
     private let safeModeMessage: NSTextField = {
         let label = NSTextField(wrappingLabelWithString:
             "Tecolot did not finish starting last time. Your groups are kept; start them when you are ready.")
+        label.alignment = .center
+        label.textColor = .secondaryLabelColor
+        label.font = .systemFont(ofSize: NSFont.systemFontSize)
+        return label
+    }()
+    private let quickTerminalBorrowedMessage: NSTextField = {
+        let label = NSTextField(wrappingLabelWithString: "Shown in Quick Terminal")
         label.alignment = .center
         label.textColor = .secondaryLabelColor
         label.font = .systemFont(ofSize: NSFont.systemFontSize)
@@ -123,6 +133,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
         content.addSubview(cardOutlines)
         content.addSubview(paneHeaderControls)
         content.addSubview(resizeHandle)
+        content.addSubview(groupDragOverlay)
         tabBar.usesSharedBackdrop = true
         sidebar.usesSharedBackdrop = true
         paneHeaderControls.controller = self
@@ -279,6 +290,14 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
         }
     }
 
+    func cycleTab(_ offset: Int) {
+        if sidebarPreferences.style == .above {
+            manager.cycleTab(offset, in: group)
+        } else {
+            manager.cycleTabAcrossGroups(offset, from: self, filter: sidebar.filter.stringValue)
+        }
+    }
+
     func show(_ group: TerminalTabGroup) {
         self.group = group
         refresh()
@@ -295,8 +314,17 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
     }
 
     private func refresh() {
+        let borrowedTabID = manager.borrowedQuickTerminalTabID
         let tabs = group.tabs.filter {
-            !$0.isDormant
+            !$0.isDormant && $0.id != borrowedTabID
+        }
+        let selectedIsBorrowed = borrowedTabID != nil && group.selectedTab?.id == borrowedTabID
+        if selectedIsBorrowed {
+            if quickTerminalBorrowedMessage.superview == nil {
+                content.addSubview(quickTerminalBorrowedMessage)
+            }
+        } else {
+            quickTerminalBorrowedMessage.removeFromSuperview()
         }
         if group.selectedTab?.isDormant == true {
             if startGroupButton.superview == nil {
@@ -330,8 +358,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
         for tab in mountedTabs where !tabs.contains(where: {
             $0 === tab
         }) {
-            tab.loadedWorkspace?.controllers.forEach {
-                $0.setProgramStatusDrawingVisible(false)
+            if tab.id != borrowedTabID {
+                tab.loadedWorkspace?.controllers.forEach {
+                    $0.setProgramStatusDrawingVisible(false)
+                }
             }
             for card in tab.hostView.visibleCards {
                 card.setOutlineContainer(nil)
@@ -339,7 +369,9 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
             if outlinedHost === tab.hostView {
                 outlinedHost = nil
             }
-            tab.hostView.removeFromSuperview()
+            if tab.hostView.superview === content {
+                tab.hostView.removeFromSuperview()
+            }
         }
         mountedTabs = tabs
         for tab in tabs {
@@ -372,7 +404,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
             resumeRemotePrompts()
         }
         let selected = group.selectedTab
-        if let window, let selected, !selected.isDormant {
+        if let window, let selected, !selected.isDormant, !selectedIsBorrowed {
             // AppKit can also move the first responder to a different pane of
             // the tab that becomes visible. Thus a changed focus always goes
             // to the focused pane. Compare the focus owners, because all the
@@ -404,7 +436,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
         // the selected terminal.
         if
             chromeFocusWasVisible, chromeFocus?.isHiddenOrHasHiddenAncestor == true,
-            let selected, !selected.isDormant {
+            let selected, !selected.isDormant, !selectedIsBorrowed {
             window?.makeFirstResponder(selected.workspace.focusedController?.surface)
         }
         sidebar.apply(
@@ -592,6 +624,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
         }
         chromeBackdrop.frame = content.bounds
         cardOutlines.frame = content.bounds
+        groupDragOverlay.frame = content.bounds
         tabBar.frame = NSRect(x: 0, y: 0, width: content.bounds.width, height: 46)
         let style = sidebarPreferences.style
         let sideWidth = sidebar.isHidden ? 0 : sidebarPreferences.width
@@ -650,6 +683,14 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
         let messageHeight = safeModeMessage.cell?.cellSize(forBounds:
             NSRect(x: 0, y: 0, width: messageWidth, height: .greatestFiniteMagnitude)).height ?? 40
         let top = rect.midY - (messageHeight + 16 + 32) / 2
+        let borrowedHeight = quickTerminalBorrowedMessage.cell?.cellSize(forBounds:
+            NSRect(x: 0, y: 0, width: messageWidth, height: .greatestFiniteMagnitude)).height ?? 20
+        quickTerminalBorrowedMessage.frame = NSRect(
+            x: rect.minX + (rect.width - messageWidth) / 2,
+            y: rect.midY - borrowedHeight / 2,
+            width: messageWidth,
+            height: borrowedHeight
+        )
         safeModeMessage.frame = NSRect(
             x: (rect.width - messageWidth) / 2,
             y: top,
@@ -1016,7 +1057,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Term
         let saved = group.selectedTab?.savedSpec?.restoredTab?.tab.root.panes.first
         let spec = WindowOpener.inheritedTabSpec(
             profileID: pane?.profile.id ?? saved?.profileID,
-            workingDirectory: pane?.currentWorkingDirectory ?? saved?.directory?.path,
+            workingDirectory: pane?.resolvedWorkingDirectory() ?? saved?.directory?.path,
             remoteDestination: pane?.remoteDestination ?? saved?.remoteDestination
         )
         let tab = TerminalTab(spec: spec, startsProcesses: startsProcesses)
@@ -1120,7 +1161,7 @@ final class TerminalWindow: NSWindow {
         var hit = contentView?.superview?.hitTest(point)
         var capturesPointer = false
         while let view = hit {
-            if view is TabItemView || (view as? PaneTitlebarView)?.movesWindow == true {
+            if view is TabItemView || view is SidebarGroupHeader || (view as? PaneTitlebarView)?.movesWindow == true {
                 capturesPointer = true
                 break
             }

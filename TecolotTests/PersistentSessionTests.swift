@@ -61,6 +61,146 @@ struct PersistentSessionTests {
         #expect(PersistentSessions.helperPath != nil)
     }
 
+    @Test func persistentZshPaneUsesLiveSysctlForegroundAndAcceptsDropsAndFinderPaste() async throws {
+        _ = Self.runtimeDirectory
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tecolot-live-drop-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        var zshProfile = TerminalProfile(name: "Persistent Zsh Drop Test")
+        zshProfile.shell = .command("/bin/zsh -f -i", runInShell: false)
+        zshProfile.columns = 80
+        zshProfile.rows = 24
+        zshProfile.environmentVariables = [
+            TerminalEnvironmentVariable(name: "ZDOTDIR", value: tempDir.path),
+            TerminalEnvironmentVariable(name: "TERM", value: "xterm-256color"),
+            TerminalEnvironmentVariable(name: "LC_ALL", value: "en_US.UTF-8"),
+        ]
+
+        let record = try PersistentSessions.create(
+            profile: zshProfile,
+            workingDirectory: tempDir.path,
+            columns: 80,
+            rows: 24,
+            cellWidth: 0,
+            cellHeight: 0
+        )
+        let directory = try PersistentSessions.directory()
+        defer { try? directory.terminate(record.id, signal: SIGKILL) }
+
+        let session = RemoteSession(socket: try directory.connect(record.id), clientName: "live-drop", build: "test")
+        defer { session.close() }
+        let controller = TerminalSessionController(startsProcess: false)
+        defer { controller.terminate() }
+        let view = RemoteTerminalView(session: session, font: .monospacedSystemFont(ofSize: 12, weight: .regular))
+        view.sessionController = controller
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 400),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = view
+        session.start(size: WireGridSize(columns: 80, rows: 24), focused: true)
+        try await wait("connected with shell PID") {
+            session.state.connected && (session.state.info?.shellPID ?? 0) > 0
+        }
+        let shellPID = pid_t(try #require(session.state.info?.shellPID))
+        controller.persistentShellPID = shellPID
+        // Turn helper info polling off so dialect resolution depends strictly on live kernel sysctl.
+        controller.setRemoteInfoMode(.off)
+
+        let liveInspector = SystemTerminalProcessInspector()
+        try await wait("zsh interactive prompt ready") {
+            liveInspector.ttyForegroundProcessGroup(for: shellPID) == shellPID
+        }
+        #expect(view.resolvedFileDropDialect() == .zsh)
+
+        let readyZsh = tempDir.appendingPathComponent("ready-zsh")
+        session.send(text: "/usr/bin/touch \(readyZsh.path)\r")
+        try await wait("zsh ran command") {
+            FileManager.default.fileExists(atPath: readyZsh.path)
+        }
+
+        // Real Finder-shaped file with an apostrophe + space in its name.
+        let sampleFile = tempDir.appendingPathComponent("it's a photo.png")
+        try Data().write(to: sampleFile)
+        let expectedBytes = Data((sampleFile.path + "\0").utf8)
+
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let finderItem = NSPasteboardItem()
+        #expect(finderItem.setString(sampleFile.absoluteString, forType: .fileURL))
+        #expect(finderItem.setString(sampleFile.lastPathComponent, forType: .string))
+        #expect(pasteboard.writeObjects([finderItem]))
+        view.pastePasteboard = pasteboard
+
+        // 1. Live drop into persistent zsh pane via insertDroppedFiles (uses real sysctl + real session.paste).
+        let dropOutputZsh = tempDir.appendingPathComponent("drop-zsh")
+        session.send(text: "/usr/bin/printf '%s\\0' ")
+        #expect(view.insertDroppedFiles(from: pasteboard))
+        try await Task.sleep(for: .milliseconds(100))
+        session.send(text: "> \(dropOutputZsh.path)\r")
+        try await wait("zsh drop wrote exact bytes") {
+            (try? Data(contentsOf: dropOutputZsh)) == expectedBytes
+        }
+
+        // 2. Live Finder Cmd+V into persistent zsh pane pastes the full path, not bare "it's a photo.png".
+        let pasteOutputZsh = tempDir.appendingPathComponent("paste-zsh")
+        session.send(text: "/usr/bin/printf '%s\\0' ")
+        view.paste(self)
+        try await Task.sleep(for: .milliseconds(100))
+        session.send(text: "> \(pasteOutputZsh.path)\r")
+        try await wait("zsh Finder paste wrote full path") {
+            (try? Data(contentsOf: pasteOutputZsh)) == expectedBytes
+        }
+
+        // 3. Start nested /bin/bash and then /bin/dash inside zsh while remoteInfoMode == .off:
+        //    real kernel sysctl e_tpgid must detect each foreground child with zero helper polling.
+        session.send(text: "/bin/bash --noprofile --norc -i\r")
+        try await wait("sysctl observed child bash foreground PGID") {
+            guard let pgid = liveInspector.ttyForegroundProcessGroup(for: shellPID) else {
+                return false
+            }
+            return pgid != shellPID && view.resolvedFileDropDialect() == .bash
+        }
+        let bashPGID = try #require(liveInspector.ttyForegroundProcessGroup(for: shellPID))
+
+        session.send(text: "/bin/dash -i\r")
+        try await wait("sysctl observed nested dash foreground PGID") {
+            guard let pgid = liveInspector.ttyForegroundProcessGroup(for: shellPID) else {
+                return false
+            }
+            return pgid != shellPID && pgid != bashPGID && view.resolvedFileDropDialect() == .unknown
+        }
+        let readyDash = tempDir.appendingPathComponent("ready-dash")
+        session.send(text: "/usr/bin/touch \(readyDash.path)\r")
+        try await wait("dash ran command") {
+            FileManager.default.fileExists(atPath: readyDash.path)
+        }
+        let dropOutputDash = tempDir.appendingPathComponent("drop-dash")
+        session.send(text: "/usr/bin/printf '%s\\0' ")
+        #expect(view.insertDroppedFiles(from: pasteboard))
+        try await Task.sleep(for: .milliseconds(100))
+        session.send(text: "> \(dropOutputDash.path)\r")
+        try await wait("dash drop wrote exact bytes") {
+            (try? Data(contentsOf: dropOutputDash)) == expectedBytes
+        }
+
+        // 4. Exiting dash returns to bash, and exiting bash returns to zsh immediately via sysctl.
+        session.send(text: "exit\r")
+        try await wait("sysctl returned to bash PGID") {
+            liveInspector.ttyForegroundProcessGroup(for: shellPID) == bashPGID
+                && view.resolvedFileDropDialect() == .bash
+        }
+        session.send(text: "exit\r")
+        try await wait("sysctl returned to zsh PGID") {
+            liveInspector.ttyForegroundProcessGroup(for: shellPID) == shellPID
+                && view.resolvedFileDropDialect() == .zsh
+        }
+    }
+
     @Test func closingBeforeHelperCreationCompletesDoesNotLeaveAnOrphan() async throws {
         _ = Self.runtimeDirectory
         let directory = try PersistentSessions.directory()

@@ -445,6 +445,8 @@ struct SettingsView: View {
             TabsSettingsView()
         case .panes:
             PanesSettingsView()
+        case .quickTerminal:
+            QuickTerminalSettingsView()
         case .notifications:
             NotificationsSettingsView()
         case .shortcuts:
@@ -880,6 +882,7 @@ enum SettingsDestination: CaseIterable, Hashable, Identifiable {
     case general
     case tabs
     case panes
+    case quickTerminal
     case notifications
     case shortcuts
     case data
@@ -892,7 +895,7 @@ enum SettingsDestination: CaseIterable, Hashable, Identifiable {
     case terminal
     case manageProfiles
 
-    static let appPages: [Self] = [.general, .tabs, .panes, .notifications, .shortcuts]
+    static let appPages: [Self] = [.general, .tabs, .panes, .quickTerminal, .notifications, .shortcuts]
     static let profilePages: [Self] = [.appearance, .window, .shell, .keyboardAndMouse, .terminal, .manageProfiles]
     static let bottomPages: [Self] = [.data, .crashReports]
     static var sidebarPages: [Self] {
@@ -923,6 +926,8 @@ enum SettingsDestination: CaseIterable, Hashable, Identifiable {
             return "Tabs"
         case .panes:
             return "Panes"
+        case .quickTerminal:
+            return "Quick Terminal"
         case .notifications:
             return "Notifications"
         case .shortcuts:
@@ -954,6 +959,8 @@ enum SettingsDestination: CaseIterable, Hashable, Identifiable {
             return "rectangle.topthird.inset.filled"
         case .panes:
             return "rectangle.split.2x1"
+        case .quickTerminal:
+            return "bolt.horizontal.fill"
         case .notifications:
             return "bell.fill"
         case .shortcuts:
@@ -981,7 +988,7 @@ enum SettingsDestination: CaseIterable, Hashable, Identifiable {
         switch self {
         case .general, .shell:
             return .systemGray
-        case .tabs, .panes, .window, .manageProfiles:
+        case .tabs, .panes, .quickTerminal, .window, .manageProfiles:
             return .systemBlue
         case .appearance:
             return .appleIntelligenceSpectrum
@@ -1002,7 +1009,7 @@ enum SettingsDestination: CaseIterable, Hashable, Identifiable {
         switch self {
         case .appearance, .window, .shell, .keyboardAndMouse, .terminal:
             return true
-        case .general, .tabs, .panes, .notifications, .shortcuts, .manageProfiles, .data, .crashReports:
+        case .general, .tabs, .panes, .quickTerminal, .notifications, .shortcuts, .manageProfiles, .data, .crashReports:
             return false
         }
     }

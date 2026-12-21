@@ -3,8 +3,8 @@
 //  Tecolot
 //
 //  The Connect to Host panel: one field that filters the recent hosts and
-//  the Host aliases of the SSH configuration. The arrow keys or the pointer
-//  choose a row, Return connects, Tab copies the row to the field.
+//  the Host aliases of the SSH configuration. The arrow keys choose a row,
+//  Return or clicking a row connects, Tab copies the row to the field.
 //
 
 import AppKit
@@ -55,8 +55,8 @@ final class RemoteDestinationPickerModel {
     /// first. Changes only with the text and the recent hosts.
     private(set) var entries: [Entry] = []
     private(set) var selection = 0
-    /// Changes when the keyboard moves the selection: the list then scrolls
-    /// to the selected row. The pointer does not scroll the list.
+    /// Changes when the rows change or the keyboard moves the selection:
+    /// the list then scrolls to the selected row.
     private(set) var revealCount = 0
     /// The pointer took the focus from the field: the view gives it back.
     private(set) var fieldFocusCount = 0
@@ -64,10 +64,6 @@ final class RemoteDestinationPickerModel {
     /// All the aliases. The list hides those that are also recent hosts.
     let aliases: [String]
     @ObservationIgnored private let removeRecent: (String) -> Void
-    /// True after the pointer moved, until a row uses the movement. As in
-    /// the group menu, only a pointer that moves takes the selection: a row
-    /// that shows or scrolls under a pointer at rest does not.
-    @ObservationIgnored private var pointerMovedSinceRowsChanged = false
 
     init(recents: [String], aliases: [String], removeRecent: @escaping (String) -> Void = { _ in }) {
         self.recents = recents
@@ -114,10 +110,9 @@ final class RemoteDestinationPickerModel {
         entries = typed.isEmpty || isKnown ? known : [Entry(destination: typed, source: .typed)] + known
     }
 
-    /// The rows changed or the keyboard chose a row: the pointer must move
-    /// again to take the selection, and the list shows the selected row.
+    /// The rows changed or the keyboard chose a row: the list shows the
+    /// selected row.
     private func rowsChanged() {
-        pointerMovedSinceRowsChanged = false
         revealCount += 1
     }
 
@@ -155,23 +150,6 @@ final class RemoteDestinationPickerModel {
         fieldFocusCount += 1
     }
 
-    /// The window got a pointer movement.
-    func pointerMoved() {
-        pointerMovedSinceRowsChanged = true
-    }
-
-    /// The pointer is over a row. Does not scroll the list: the row is
-    /// under the pointer.
-    func hover(_ index: Int) {
-        guard pointerMovedSinceRowsChanged, entries.indices.contains(index) else {
-            return
-        }
-        pointerMovedSinceRowsChanged = false
-        if selection != index {
-            selection = index
-        }
-    }
-
     func select(_ index: Int) {
         if entries.indices.contains(index) {
             selection = index
@@ -193,13 +171,17 @@ final class RemoteDestinationPickerModel {
         guard entry.source == .recent else {
             return
         }
+        let selectedID = selectedEntry?.id
         removeRecent(entry.destination)
         recents.removeAll {
             $0 == entry.destination
         }
         rebuild()
-        selection = max(0, min(entries.count - 1, selection))
-        pointerMovedSinceRowsChanged = false
+        if let selectedID, let index = entries.firstIndex(where: { $0.id == selectedID }) {
+            selection = index
+        } else {
+            selection = max(0, min(entries.count - 1, selection))
+        }
     }
 }
 
@@ -378,11 +360,6 @@ struct RemoteDestinationPickerView: View {
             in: RoundedRectangle(cornerRadius: 7, style: .continuous)
         )
         .contentShape(Rectangle())
-        .onContinuousHover { phase in
-            if case .active = phase {
-                model.hover(index)
-            }
-        }
         .onTapGesture {
             model.select(index)
             if let chosen = model.chosen {
@@ -482,7 +459,6 @@ final class RemoteDestinationWindow: NSPanel {
         isReleasedWhenClosed = false
         // The panel runs modally: a hidden panel would block the app.
         hidesOnDeactivate = false
-        acceptsMouseMovedEvents = true
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             standardWindowButton(button)?.isHidden = true
         }
@@ -542,9 +518,6 @@ final class RemoteDestinationWindow: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .mouseMoved {
-            model.pointerMoved()
-        }
         // The window itself has the focus after a click that took it from
         // the field: the keys are then still those of the panel.
         if event.type == .keyDown, handleKey(event, inField: firstResponder is NSTextView || firstResponder === self) {

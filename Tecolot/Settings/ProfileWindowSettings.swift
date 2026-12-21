@@ -2,6 +2,14 @@ import SwiftUI
 import SwiftTerm
 
 extension ProfileSettingsPage {
+    /// Combines the profile and setting IDs so sibling fields in a `Form`
+    /// section keep distinct row identities while still resetting their drafts
+    /// when the user switches profiles.
+    private struct ProfileFieldID: Hashable {
+        let profileID: TerminalProfile.ID
+        let setting: SettingID
+    }
+
     @ViewBuilder
     var windowSettings: some View {
         Form {
@@ -11,12 +19,12 @@ extension ProfileSettingsPage {
                 CommittedIntegerField(SettingID.windowColumns.title, value: profile.columns) { columns in
                     update { $0.columns = columns }
                 }
-                .id(profile.id)
+                .id(ProfileFieldID(profileID: profile.id, setting: .windowColumns))
                 .settingsAnchor(.windowColumns)
                 CommittedIntegerField(SettingID.windowRows.title, value: profile.rows) { rows in
                     update { $0.rows = rows }
                 }
-                .id(profile.id)
+                .id(ProfileFieldID(profileID: profile.id, setting: .windowRows))
                 .settingsAnchor(.windowRows)
             }
             Section {

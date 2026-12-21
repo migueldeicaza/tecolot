@@ -85,8 +85,7 @@ final class ContentHeaderView: NSView {
         titleField.stringValue = title
         directory.configure(path: pane?.titlebarWorkingDirectory, title: "", hasActivity: false)
         directory.isHidden = pane?.titlebarWorkingDirectory == nil
-        let iconSource = pane?.programStatus.tabStatus.app ?? pane?.panePresentation.executablePath
-        glyph.image = TerminalAppIconResolver.shared.icon(forExecutablePath: iconSource)
+        glyph.image = TerminalAppIconResolver.shared.icon(for: pane?.panePresentation.program)
         let hidden = controller.isSidebarHidden
         for view in [activity, theme, add] {
             view.isHidden = !hidden
@@ -96,7 +95,7 @@ final class ContentHeaderView: NSView {
         theme.configure(controller: pane)
         layer?.backgroundColor = nil
         layer?.cornerRadius = 0
-        let status = controller.manager.groups.flatMap(\.tabs).map(\.status).filter(\.unseen)
+        let status = controller.manager.activityGroups.flatMap(\.tabs).map(\.status).filter(\.unseen)
             .max {
                 ($0.badge?.rawValue ?? -1) < ($1.badge?.rawValue ?? -1)
             } ?? .none
@@ -108,7 +107,7 @@ final class ContentHeaderView: NSView {
         toggleBadge.configure(status, background: .windowBackgroundColor, colored: color)
         activityBadge.configure(status, background: .windowBackgroundColor, colored: color)
         activity.setAccessibilityLabel("Activity")
-        activity.setAccessibilityValue(TabStatus.activityAccessibilityValue(count: controller.manager.groups.flatMap(\.tabs).filter {
+        activity.setAccessibilityValue(TabStatus.activityAccessibilityValue(count: controller.manager.activityGroups.flatMap(\.tabs).filter {
             $0.status.unseen
         }.count))
         needsLayout = true

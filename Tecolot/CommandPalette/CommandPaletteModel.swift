@@ -50,7 +50,7 @@ final class CommandPaletteModel {
 
     /// Notifies the hosting panel synchronously so it can resize from its pinned top edge.
     @ObservationIgnored var onItemsChanged: (() -> Void)?
-    @ObservationIgnored var onRequestDismiss: ((Bool) -> Void)?
+    @ObservationIgnored var onRequestDismiss: ((PaletteDismissFocus) -> Void)?
 
     var currentFrame: PaletteScopeFrame {
         stack.last ?? PaletteScopeFrame(scope: .root, query: "", selectedRowID: nil)
@@ -87,7 +87,7 @@ final class CommandPaletteModel {
         let resolvedScope: PaletteScope
         if case .directoryPicker(nil) = initialScope {
             resolvedScope = .directoryPicker(
-                initialPath: CommandPaletteCatalog.normalizedDirectoryPath(catalog.context.activePane?.currentWorkingDirectory)
+                initialPath: CommandPaletteCatalog.normalizedDirectoryPath(catalog.context.activePane?.resolvedWorkingDirectory())
             )
         } else {
             resolvedScope = initialScope
@@ -427,7 +427,9 @@ final class CommandPaletteModel {
         let outcome = row.onExecute()
         switch outcome {
         case .dismiss(let restoreFocus):
-            onRequestDismiss?(restoreFocus)
+            onRequestDismiss?(restoreFocus ? .restorePreviousResponder : .none)
+        case .dismissKeepingHostKey:
+            onRequestDismiss?(.keepHostWindowKey)
         case .push(let nextScope):
             push(nextScope)
         case .pop:
@@ -444,7 +446,7 @@ final class CommandPaletteModel {
         let resolvedScope: PaletteScope
         if case .directoryPicker(nil) = scope {
             resolvedScope = .directoryPicker(
-                initialPath: CommandPaletteCatalog.normalizedDirectoryPath(catalog.context.activePane?.currentWorkingDirectory)
+                initialPath: CommandPaletteCatalog.normalizedDirectoryPath(catalog.context.activePane?.resolvedWorkingDirectory())
             )
         } else {
             resolvedScope = scope
@@ -494,7 +496,7 @@ final class CommandPaletteModel {
     func cancelAndDismiss() {
         cancelDirectoryLoad()
         revertPreviewIfNeeded()
-        onRequestDismiss?(true)
+        onRequestDismiss?(.restorePreviousResponder)
     }
 
     func cancelDirectoryLoad() {
@@ -543,8 +545,12 @@ final class CommandPaletteModel {
         cancelDirectoryLoad()
         let frame = currentFrame
 
-        if case .directoryPicker = frame.scope {
-            rebuildDirectoryScope(query: frame.query, preferredSelectionID: preferredSelectionID)
+        if case .directoryPicker(let initialPath) = frame.scope {
+            rebuildDirectoryScope(
+                query: frame.query,
+                baseDirectory: initialPath,
+                preferredSelectionID: preferredSelectionID
+            )
             return
         }
 
@@ -592,7 +598,11 @@ final class CommandPaletteModel {
         onItemsChanged?()
     }
 
-    private func rebuildDirectoryScope(query: String, preferredSelectionID: String?) {
+    private func rebuildDirectoryScope(
+        query: String,
+        baseDirectory: String?,
+        preferredSelectionID: String?
+    ) {
         let pane = catalog.context.activePane
         guard pane?.canChangeDirectory != false else {
             applyBuiltItems(
@@ -605,7 +615,7 @@ final class CommandPaletteModel {
 
         let resolved = CommandPaletteCatalog.resolveDirectoryQuery(
             query,
-            baseDirectory: pane?.currentWorkingDirectory
+            baseDirectory: baseDirectory
         )
         let cachedNames = directoryNamesCache[resolved.searchDir]
         let generation = directoryLoadGeneration

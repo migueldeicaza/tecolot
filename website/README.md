@@ -5,22 +5,25 @@ GitHub Pages serves this site at `https://tecolot.com/`. It is published by
 with a `workflow` build type, so a `CNAME` file is neither used nor needed. The
 custom domain lives in the repository Pages settings.
 
-`public/` holds the complete site and is uploaded without a build step.
-`index.html` is an interactive Design Canvas document. It uses `support.js` for
-the client-side component runtime and `assets/owl.png` for the site artwork.
-The runtime loads pinned React and Babel releases from unpkg. The site also
-loads Archivo and JetBrains Mono from Google Fonts.
+`public/` holds the complete static site and is uploaded without a build step:
 
-Serve this directory through HTTP for local development. Do not open
-`index.html` through a `file:` URL:
+- `index.html` — Overview, throughput benchmark (`vtebench`), baseline theme samples, and install links. Legacy `#features`, `#docs`, and `#download` URLs redirect automatically to their corresponding directories, and `#themes` scrolls to the themes section.
+- `features/index.html` — Feature overview and full `vtebench` table.
+- `docs/index.html` — Getting started, persistent/remote sessions, default keyboard shortcuts, build instructions, and crash reports.
+- `download/index.html` — Stable and Preview channels plus recent releases loaded from `appcast.xml`.
+- `style.css` and `site.js` — Shared light/dark styles (system fonts, zero external CDN dependencies) and lightweight client-side scripts for the appearance toggle and Sparkle feed loading.
+
+Serve `website/public` through HTTP for local development (needed for `fetch()` on `appcast.xml` and `appcast-preview.xml`):
 
 ```sh
 python3 -m http.server 8000 --directory website/public
 ```
 
-The site reads the current public versions from `appcast.xml` (Stable) and
-`appcast-preview.xml` (Preview). If a feed is not available, the interface falls
-back to `LATEST` / `PRERELEASE` and still links to GitHub Releases.
+## Adding app screenshots
+
+`public/index.html` includes a commented-out screenshot section right below the hero.
+Save captures to `public/assets/screenshot-light.png` and
+`public/assets/screenshot-dark.png`, then uncomment the `<section class="screenshot-section">` block. Light and dark images switch automatically with both the macOS appearance and the site's appearance toggle.
 
 ## public/appcast.xml and public/appcast-preview.xml
 

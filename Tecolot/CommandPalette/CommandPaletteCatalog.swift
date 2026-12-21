@@ -8,17 +8,22 @@ import TecolotSessionClient
 final class CommandPaletteCatalog {
     struct Context {
         weak var owner: TerminalWindowController?
+        weak var quickTerminal: QuickTerminalController?
         let manager: TerminalWindowManager
         let appModel: AppModel
         let defaults: UserDefaults
         let shortcuts: AppShortcutStore
 
+        var hostWindow: NSWindow? {
+            owner?.window ?? quickTerminal?.panel
+        }
+
         var activeGroup: TerminalTabGroup? {
-            owner?.group
+            owner?.group ?? quickTerminal?.activeTab?.group ?? (quickTerminal != nil ? manager.quickTerminalGroup : nil)
         }
 
         var activeTab: TerminalTab? {
-            owner?.group.selectedTab
+            owner?.group.selectedTab ?? quickTerminal?.activeTab
         }
 
         var activeWorkspace: TerminalPaneWorkspace? {
@@ -34,6 +39,7 @@ final class CommandPaletteCatalog {
 
     init(
         owner: TerminalWindowController?,
+        quickTerminal: QuickTerminalController? = nil,
         manager: TerminalWindowManager,
         appModel: AppModel? = nil,
         defaults: UserDefaults = .standard,
@@ -41,6 +47,7 @@ final class CommandPaletteCatalog {
     ) {
         context = Context(
             owner: owner,
+            quickTerminal: quickTerminal,
             manager: manager,
             appModel: appModel ?? .shared,
             defaults: defaults,
@@ -75,12 +82,14 @@ final class CommandPaletteCatalog {
                 keywords: [],
                 isCommand: false,
                 isDefaultSelection: isCurrent
-            ) { [weak owner = context.owner, manager = context.manager, weak group] in
+            ) { [weak owner = context.owner, weak quickTerminal = context.quickTerminal, manager = context.manager, weak group] in
                 guard let group else {
                     return .dismiss(restoreFocus: true)
                 }
                 if let owner {
                     manager.navigate(to: group, in: owner)
+                } else if let quickTerminal, group === (quickTerminal.activeTab?.group ?? manager.quickTerminalGroup) {
+                    return .dismiss(restoreFocus: true)
                 } else {
                     manager.navigate(to: group)
                 }
@@ -92,8 +101,8 @@ final class CommandPaletteCatalog {
     func tabRows() -> [PaletteRow] {
         let currentTabID = context.activeTab?.id
         let preferences = TabStripPreferences(defaults: context.defaults)
-        let appearance = context.owner?.window?.effectiveAppearance
-        let scale = context.owner?.window?.backingScaleFactor ?? 2
+        let appearance = context.hostWindow?.effectiveAppearance
+        let scale = context.hostWindow?.backingScaleFactor ?? 2
         let showActivity = ProgramActivitySettings.shared.value.showTabs
 
         var rows: [PaletteRow] = []
@@ -127,12 +136,14 @@ final class CommandPaletteCatalog {
                         keywords: [],
                         isCommand: false,
                         isDefaultSelection: isCurrent
-                    ) { [weak owner = context.owner, manager = context.manager, weak group, weak tab] in
+                    ) { [weak owner = context.owner, weak quickTerminal = context.quickTerminal, manager = context.manager, weak group, weak tab] in
                         guard let group, let tab else {
                             return .dismiss(restoreFocus: true)
                         }
                         if let owner {
                             manager.navigate(to: group, tab: tab, in: owner)
+                        } else if let quickTerminal, tab === quickTerminal.activeTab {
+                            return .dismiss(restoreFocus: true)
                         } else {
                             manager.navigate(to: group, tab: tab)
                         }
@@ -185,14 +196,34 @@ final class CommandPaletteCatalog {
         return rows
     }
 
+    /// Persists and broadcasts a tab name or mute change. Quick Terminal has no window
+    /// controller (`owner` is nil), so the manager and activity center are told directly.
+    private static func tabDidChange(owner: TerminalWindowController?, manager: TerminalWindowManager?) {
+        if let owner {
+            owner.tabNameDidChange()
+            return
+        }
+        manager?.persistenceDidChange?(false)
+        NotificationCenter.default.post(name: .programActivityDidChange, object: nil)
+    }
+
     private func sessionAndWindowCommands() -> [PaletteRow] {
         let owner = context.owner
+        let quickTerminal = context.quickTerminal
         let manager = context.manager
         let activeTab = context.activeTab
         let activeGroup = context.activeGroup
         let activePane = context.activePane
         let isFullScreen = owner?.window?.styleMask.contains(.fullScreen) == true
         let hasMultipleTabs = (activeGroup?.tabs.count ?? 0) > 1
+        let canCycleTabs: Bool = if let owner, owner.sidebarPreferences.style != .above {
+            manager.sidebarNavigableTabs(
+                current: owner.group,
+                filter: owner.sidebar.filter.stringValue
+            ).contains { $0.group !== activeGroup || $0.tab !== activeTab }
+        } else {
+            hasMultipleTabs
+        }
         let hasMultipleGroups = manager.groups.count > 1
 
         var rows: [PaletteRow] = []
@@ -206,7 +237,7 @@ final class CommandPaletteCatalog {
             .push(.groupPicker)
         })
 
-        if let activeGroup {
+        if owner != nil, let activeGroup {
             rows.append(PaletteRow(
                 id: "cmd.group.rename",
                 section: nil,
@@ -239,7 +270,7 @@ final class CommandPaletteCatalog {
                 section: nil,
                 style: .standard(title: "Rename Tab", accessory: chevronAccessory(.renameTab)),
                 keywords: ["title", "name"]
-            ) { [weak owner, weak activeTab] in
+            ) { [weak owner, weak activeTab, weak manager] in
                 guard let activeTab else {
                     return .dismiss()
                 }
@@ -252,11 +283,11 @@ final class CommandPaletteCatalog {
                     onSubmit: { newName in
                         let cleaned = newName.trimmingCharacters(in: .whitespacesAndNewlines)
                         activeTab.customName = cleaned.isEmpty ? nil : cleaned
-                        owner?.tabNameDidChange()
+                        Self.tabDidChange(owner: owner, manager: manager)
                     },
                     onEmptyAction: {
                         activeTab.customName = nil
-                        owner?.tabNameDidChange()
+                        Self.tabDidChange(owner: owner, manager: manager)
                     }
                 ))
             })
@@ -317,8 +348,8 @@ final class CommandPaletteCatalog {
                 section: nil,
                 style: .standard(title: "Go to Directory…", accessory: chevronAccessory(.goToDirectory)),
                 keywords: ["cd", "folder", "path", "open directory"]
-            ) { [weak activePane] in
-                .push(.directoryPicker(initialPath: activePane?.currentWorkingDirectory))
+            ) {
+                .push(.directoryPicker(initialPath: nil))
             })
         }
 
@@ -328,7 +359,7 @@ final class CommandPaletteCatalog {
             style: .standard(title: "New Window", accessory: shortcutAccessory(.newWindow)),
             keywords: ["open", "create"]
         ) {
-            WindowOpener.openWindow(spec: LaunchSpec())
+            WindowOpener.openNewWindow()
             return .dismiss(restoreFocus: false)
         })
 
@@ -338,7 +369,7 @@ final class CommandPaletteCatalog {
             style: .standard(title: "New Persistent Window", accessory: shortcutAccessory(.newPersistentWindow)),
             keywords: ["session", "helper"]
         ) {
-            var spec = LaunchSpec()
+            var spec = WindowOpener.inheritedWindowSpec()
             spec.persistent = true
             WindowOpener.openWindow(spec: spec)
             return .dismiss(restoreFocus: false)
@@ -367,16 +398,16 @@ final class CommandPaletteCatalog {
             return .dismiss(restoreFocus: false)
         })
 
-        if hasMultipleTabs {
+        // Quick Terminal mounts one tab only: changing the group's selection there would leave
+        // the panel showing a tab that is no longer `activeTab`.
+        if owner != nil, canCycleTabs {
             rows.append(PaletteRow(
                 id: "cmd.tab.previous",
                 section: nil,
                 style: .standard(title: "Show Previous Tab", accessory: shortcutAccessory(.selectPreviousTab)),
                 keywords: ["switch", "cycle", "left"]
-            ) { [weak activeGroup] in
-                if let activeGroup {
-                    manager.cycleTab(-1, in: activeGroup)
-                }
+            ) { [weak owner] in
+                owner?.cycleTab(-1)
                 return .dismiss(restoreFocus: false)
             })
 
@@ -385,13 +416,13 @@ final class CommandPaletteCatalog {
                 section: nil,
                 style: .standard(title: "Show Next Tab", accessory: shortcutAccessory(.selectNextTab)),
                 keywords: ["switch", "cycle", "right"]
-            ) { [weak activeGroup] in
-                if let activeGroup {
-                    manager.cycleTab(1, in: activeGroup)
-                }
+            ) { [weak owner] in
+                owner?.cycleTab(1)
                 return .dismiss(restoreFocus: false)
             })
+        }
 
+        if owner != nil, hasMultipleTabs {
             rows.append(PaletteRow(
                 id: "cmd.tab.moveToNewWindow",
                 section: nil,
@@ -418,40 +449,44 @@ final class CommandPaletteCatalog {
         }
 
         if let activeTab {
-            rows.append(PaletteRow(
-                id: "cmd.tab.moveToGroup",
-                section: nil,
-                style: .standard(title: "Move Tab to Group…", accessory: .chevron()),
-                keywords: ["session", "organize"]
-            ) {
-                .push(.moveTabToGroup(tabID: activeTab.id))
-            })
+            if owner != nil {
+                rows.append(PaletteRow(
+                    id: "cmd.tab.moveToGroup",
+                    section: nil,
+                    style: .standard(title: "Move Tab to Group…", accessory: .chevron()),
+                    keywords: ["session", "organize"]
+                ) {
+                    .push(.moveTabToGroup(tabID: activeTab.id))
+                })
+            }
 
             rows.append(PaletteRow(
                 id: "cmd.tab.mute",
                 section: nil,
                 style: .standard(title: activeTab.isMuted ? "Unmute Tab" : "Mute Tab", accessory: .none),
                 keywords: ["bell", "sound", "notifications", "activity", "silence"]
-            ) { [weak owner, weak activeTab] in
+            ) { [weak owner, weak activeTab, weak manager] in
                 activeTab?.isMuted.toggle()
-                owner?.tabNameDidChange()
+                Self.tabDidChange(owner: owner, manager: manager)
                 return .dismiss(restoreFocus: true)
             })
 
-            rows.append(PaletteRow(
-                id: "cmd.tab.close",
-                section: nil,
-                style: .standard(title: "Close Tab", accessory: shortcutAccessory(.closeTab)),
-                keywords: ["kill", "exit"]
-            ) { [weak owner, weak activeTab] in
-                if let owner, let activeTab {
-                    owner.requestCloseTab(activeTab)
-                }
-                return .dismiss(restoreFocus: false)
-            })
+            if owner != nil {
+                rows.append(PaletteRow(
+                    id: "cmd.tab.close",
+                    section: nil,
+                    style: .standard(title: "Close Tab", accessory: shortcutAccessory(.closeTab)),
+                    keywords: ["kill", "exit"]
+                ) { [weak owner, weak activeTab] in
+                    if let owner, let activeTab {
+                        owner.requestCloseTab(activeTab)
+                    }
+                    return .dismiss(restoreFocus: false)
+                })
+            }
         }
 
-        if hasMultipleGroups {
+        if owner != nil, hasMultipleGroups {
             rows.append(PaletteRow(
                 id: "cmd.group.previous",
                 section: nil,
@@ -489,7 +524,7 @@ final class CommandPaletteCatalog {
             })
         }
 
-        if let activeGroup {
+        if owner != nil, let activeGroup {
             rows.append(PaletteRow(
                 id: "cmd.group.duplicate",
                 section: nil,
@@ -523,7 +558,7 @@ final class CommandPaletteCatalog {
             })
         }
 
-        if manager.windows.count > 1 {
+        if owner != nil, manager.windows.count > 1 {
             rows.append(PaletteRow(
                 id: "cmd.window.mergeAll",
                 section: nil,
@@ -549,28 +584,36 @@ final class CommandPaletteCatalog {
             })
         }
 
-        rows.append(PaletteRow(
-            id: "cmd.window.close",
-            section: nil,
-            style: .standard(title: "Close Window", accessory: shortcutAccessory(.closeWindow)),
-            keywords: ["dismiss"]
-        ) { [weak owner] in
-            owner?.window?.performClose(nil)
-            return .dismiss(restoreFocus: false)
-        })
+        if owner != nil || quickTerminal != nil {
+            rows.append(PaletteRow(
+                id: "cmd.window.close",
+                section: nil,
+                style: .standard(title: "Close Window", accessory: shortcutAccessory(.closeWindow)),
+                keywords: ["dismiss"]
+            ) { [weak owner, weak quickTerminal] in
+                if let owner {
+                    owner.window?.performClose(nil)
+                } else {
+                    quickTerminal?.closeWindow()
+                }
+                return .dismiss(restoreFocus: false)
+            })
+        }
 
-        rows.append(PaletteRow(
-            id: "cmd.window.fullScreen",
-            section: nil,
-            style: .standard(
-                title: isFullScreen ? "Exit Full Screen" : "Enter Full Screen",
-                accessory: .shortcut("⌃⌘F")
-            ),
-            keywords: ["fullscreen", "maximize", "zoom"]
-        ) { [weak owner] in
-            owner?.window?.toggleFullScreen(nil)
-            return .dismiss(restoreFocus: true)
-        })
+        if owner != nil {
+            rows.append(PaletteRow(
+                id: "cmd.window.fullScreen",
+                section: nil,
+                style: .standard(
+                    title: isFullScreen ? "Exit Full Screen" : "Enter Full Screen",
+                    accessory: .shortcut("⌃⌘F")
+                ),
+                keywords: ["fullscreen", "maximize", "zoom"]
+            ) { [weak owner] in
+                owner?.window?.toggleFullScreen(nil)
+                return .dismiss(restoreFocus: true)
+            })
+        }
 
         return rows
     }
@@ -593,7 +636,7 @@ final class CommandPaletteCatalog {
             if let workspace, let pane {
                 workspace.split(pane, direction: .right)
             }
-            return .dismiss(restoreFocus: false)
+            return .dismissKeepingHostKey
         })
 
         rows.append(PaletteRow(
@@ -605,7 +648,7 @@ final class CommandPaletteCatalog {
             if let workspace, let pane {
                 workspace.split(pane, direction: .down)
             }
-            return .dismiss(restoreFocus: false)
+            return .dismissKeepingHostKey
         })
 
         rows.append(PaletteRow(
@@ -617,7 +660,7 @@ final class CommandPaletteCatalog {
             if let workspace, let pane {
                 workspace.split(pane, direction: .left)
             }
-            return .dismiss(restoreFocus: false)
+            return .dismissKeepingHostKey
         })
 
         rows.append(PaletteRow(
@@ -629,7 +672,7 @@ final class CommandPaletteCatalog {
             if let workspace, let pane {
                 workspace.split(pane, direction: .up)
             }
-            return .dismiss(restoreFocus: false)
+            return .dismissKeepingHostKey
         })
 
         if hasMultiplePanes || isZoomed {
@@ -655,7 +698,7 @@ final class CommandPaletteCatalog {
                 keywords: ["select", "split", "navigate"]
             ) { [weak workspace] in
                 workspace?.selectSplit(in: .left)
-                return .dismiss(restoreFocus: false)
+                return .dismissKeepingHostKey
             })
 
             rows.append(PaletteRow(
@@ -665,7 +708,7 @@ final class CommandPaletteCatalog {
                 keywords: ["select", "split", "navigate"]
             ) { [weak workspace] in
                 workspace?.selectSplit(in: .right)
-                return .dismiss(restoreFocus: false)
+                return .dismissKeepingHostKey
             })
 
             rows.append(PaletteRow(
@@ -675,7 +718,7 @@ final class CommandPaletteCatalog {
                 keywords: ["select", "split", "above", "navigate"]
             ) { [weak workspace] in
                 workspace?.selectSplit(in: .up)
-                return .dismiss(restoreFocus: false)
+                return .dismissKeepingHostKey
             })
 
             rows.append(PaletteRow(
@@ -685,7 +728,7 @@ final class CommandPaletteCatalog {
                 keywords: ["select", "split", "below", "navigate"]
             ) { [weak workspace] in
                 workspace?.selectSplit(in: .down)
-                return .dismiss(restoreFocus: false)
+                return .dismissKeepingHostKey
             })
 
             rows.append(PaletteRow(
@@ -695,7 +738,7 @@ final class CommandPaletteCatalog {
                 keywords: ["select", "split", "cycle"]
             ) { [weak workspace] in
                 workspace?.selectPreviousSplit()
-                return .dismiss(restoreFocus: false)
+                return .dismissKeepingHostKey
             })
 
             rows.append(PaletteRow(
@@ -705,7 +748,7 @@ final class CommandPaletteCatalog {
                 keywords: ["select", "split", "cycle"]
             ) { [weak workspace] in
                 workspace?.selectNextSplit()
-                return .dismiss(restoreFocus: false)
+                return .dismissKeepingHostKey
             })
 
             rows.append(PaletteRow(
@@ -724,9 +767,14 @@ final class CommandPaletteCatalog {
             section: "Pane",
             style: .standard(title: "Close Pane", accessory: shortcutAccessory(.closePane)),
             keywords: ["split", "close"]
-        ) { [weak owner] in
-            owner?.requestCloseSelectedPane()
-            return .dismiss(restoreFocus: false)
+        ) { [weak owner, weak workspace, weak pane] in
+            let hadMultiplePanes = (workspace?.paneCount ?? 0) > 1
+            if let owner {
+                owner.requestCloseSelectedPane()
+            } else {
+                pane?.requestClose()
+            }
+            return hadMultiplePanes ? .dismissKeepingHostKey : .dismiss(restoreFocus: false)
         })
 
         rows.append(PaletteRow(
@@ -736,7 +784,7 @@ final class CommandPaletteCatalog {
             keywords: ["search", "buffer", "scrollback"]
         ) { [weak pane] in
             pane?.performFind(.showFindInterface)
-            return .dismiss(restoreFocus: false)
+            return .dismissKeepingHostKey
         })
 
         rows.append(PaletteRow(
@@ -772,7 +820,7 @@ final class CommandPaletteCatalog {
             return .dismiss(restoreFocus: true)
         })
 
-        if pane.canInsertPath {
+        if owner != nil, pane.canInsertPath {
             rows.append(PaletteRow(
                 id: "cmd.pane.insertPath",
                 section: "Pane",
@@ -823,7 +871,10 @@ final class CommandPaletteCatalog {
             keywords: ["save", "scrollback", "text", "file"]
         ) { [weak pane] in
             pane?.exportBuffer()
-            return .dismiss(restoreFocus: false)
+            // Export, Print and Terminate Session keep the host key: Quick Terminal treats a
+            // `.none` dismissal as focus loss, but these commands keep working in the same pane
+            // (some after a modal or async step).
+            return .dismissKeepingHostKey
         })
 
         rows.append(PaletteRow(
@@ -833,7 +884,7 @@ final class CommandPaletteCatalog {
             keywords: ["save", "text", "file"]
         ) { [weak pane] in
             pane?.exportSelection()
-            return .dismiss(restoreFocus: false)
+            return .dismissKeepingHostKey
         })
 
         rows.append(PaletteRow(
@@ -843,7 +894,7 @@ final class CommandPaletteCatalog {
             keywords: ["pdf", "buffer"]
         ) { [weak pane] in
             pane?.printBuffer()
-            return .dismiss(restoreFocus: false)
+            return .dismissKeepingHostKey
         })
 
         if pane.isPersistent {
@@ -854,7 +905,7 @@ final class CommandPaletteCatalog {
                 keywords: ["kill", "end", "persistent", "helper"]
             ) { [weak pane] in
                 pane?.terminateSession()
-                return .dismiss(restoreFocus: false)
+                return .dismissKeepingHostKey
             })
         }
 
@@ -1177,7 +1228,7 @@ final class CommandPaletteCatalog {
             return .dismiss(restoreFocus: true)
         })
 
-        if sidebar.style != .above {
+        if owner != nil, sidebar.style != .above {
             rows.append(PaletteRow(
                 id: "cmd.layout.toggleSidebar",
                 section: "Appearance",
@@ -1301,15 +1352,17 @@ final class CommandPaletteCatalog {
             return .push(.enumPicker(title: "Tab Icon Color", placeholder: "Select Tab Icon Color…", options: options))
         })
 
-        rows.append(PaletteRow(
-            id: "cmd.activity.toggle",
-            section: "Appearance",
-            style: .standard(title: "Show Activity", accessory: shortcutAccessory(.activity)),
-            keywords: ["status", "notifications", "programs", "agents"]
-        ) { [weak owner] in
-            owner?.toggleActivity()
-            return .dismiss(restoreFocus: false)
-        })
+        if owner != nil {
+            rows.append(PaletteRow(
+                id: "cmd.activity.toggle",
+                section: "Appearance",
+                style: .standard(title: "Show Activity", accessory: shortcutAccessory(.activity)),
+                keywords: ["status", "notifications", "programs", "agents"]
+            ) { [weak owner] in
+                owner?.toggleActivity()
+                return .dismiss(restoreFocus: false)
+            })
+        }
 
         rows.append(PaletteRow(
             id: "cmd.activity.tabs",
@@ -1358,6 +1411,22 @@ final class CommandPaletteCatalog {
 
     private func appCommands() -> [PaletteRow] {
         var rows: [PaletteRow] = []
+        let quickTerminal = context.quickTerminal ?? QuickTerminalController.shared
+
+        let quickTerminalAccessory: PaletteRowAccessory = QuickTerminalSettings(defaults: context.defaults)
+            .hotkey.map { .shortcut($0.displayString) } ?? .none
+        rows.append(PaletteRow(
+            id: "cmd.app.quickTerminal.toggle",
+            section: "App",
+            style: .standard(
+                title: quickTerminal.isVisible ? "Hide Quick Terminal" : "Show Quick Terminal",
+                accessory: quickTerminalAccessory
+            ),
+            keywords: ["quick terminal", "toggle quick terminal", "quake", "dropdown", "drop-down", "overlay", "scratchpad"]
+        ) { [weak quickTerminal] in
+            (quickTerminal ?? QuickTerminalController.shared).toggleFromCommandPalette()
+            return .dismiss(restoreFocus: false)
+        })
 
         rows.append(PaletteRow(
             id: "cmd.app.settings",
@@ -1390,6 +1459,9 @@ final class CommandPaletteCatalog {
                 keywords: ["sparkle", "upgrade", "version"]
             ) {
                 if UpdaterModel.shared.canCheckForUpdates {
+                    if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+                        NSApp.activate(ignoringOtherApps: true)
+                    }
                     UpdaterModel.shared.controller.checkForUpdates(nil)
                 }
                 return .dismiss(restoreFocus: false)
@@ -1402,6 +1474,9 @@ final class CommandPaletteCatalog {
             style: .standard(title: "About \(ReleaseChannel.current.appDisplayName)", accessory: .none),
             keywords: ["version", "info"]
         ) {
+            if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+                NSApp.activate(ignoringOtherApps: true)
+            }
             NSApp.orderFrontStandardAboutPanel(nil)
             return .dismiss(restoreFocus: false)
         })
@@ -1466,10 +1541,12 @@ final class CommandPaletteCatalog {
                 isCommand: false,
                 isDefaultSelection: isCurrent,
                 matchRanges: match?.titleRanges ?? []
-            ) { [weak owner = context.owner, manager = context.manager, weak group] in
+            ) { [weak owner = context.owner, weak quickTerminal = context.quickTerminal, manager = context.manager, weak group] in
                 if let group {
                     if let owner {
                         manager.navigate(to: group, in: owner)
+                    } else if let quickTerminal, group === (quickTerminal.activeTab?.group ?? manager.quickTerminalGroup) {
+                        return .dismiss(restoreFocus: true)
                     } else {
                         manager.navigate(to: group)
                     }
@@ -1521,7 +1598,7 @@ final class CommandPaletteCatalog {
                     owner.activate()
                 } else {
                     created = manager.newGroup()
-                    _ = manager.openWindow(group: created)
+                    manager.openWindow(group: created)?.activate()
                 }
                 manager.rename(created, to: trimmed)
                 return .dismiss(restoreFocus: false)
@@ -1714,7 +1791,7 @@ final class CommandPaletteCatalog {
                     WindowOpener.openTab(spec: spec, targetWindow: owner?.window)
                     return .dismiss(restoreFocus: false)
                 case .newWindow:
-                    WindowOpener.openWindow(spec: LaunchSpec(profileID: profile.id))
+                    WindowOpener.openNewWindow(profileID: profile.id)
                     return .dismiss(restoreFocus: false)
                 }
             }

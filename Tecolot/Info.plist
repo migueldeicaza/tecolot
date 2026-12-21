@@ -10,13 +10,52 @@
 	<string>t9PlgdwMwWdpVF/M+SQM5CpHWlv0unmCMBV8/StKxEA=</string>
 	<key>TecolotCrashReportDSN</key>
 	<string>$(TECOLOT_CRASH_REPORT_DSN)</string>
-        <key>NSPhotoLibraryUsageDescription</key>
-        <string>Allow command-line applications to access your Photos library</string>
-        <key>NSPhotoLibraryAddUsageDescription</key>
-        <string>Allow command-line applications to add photos to your Photos library</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Allow command-line applications to use Bluetooth</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Allow command-line applications to access your Photos library</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Allow command-line applications to add photos to your Photos library</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Commands you run in $(TECOLOT_APP_NAME) can control other apps to perform tasks such as opening files in your editor.</string>
 	<key>NSAppleScriptEnabled</key>
 	<true/>
 	<key>OSAScriptingDefinition</key>
 	<string>Tecolot.sdef</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>New $(TECOLOT_APP_NAME) Window Here</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>openWindowHere</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.directory</string>
+				<string>com.apple.resolvable</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>New $(TECOLOT_APP_NAME) Tab Here</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>openTabHere</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.directory</string>
+				<string>com.apple.resolvable</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

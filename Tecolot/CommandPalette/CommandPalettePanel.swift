@@ -10,9 +10,14 @@ final class CommandPalettePanel: NSPanel, CommandPalettePresenting, NSWindowDele
     private var hostingView: NSHostingView<CommandPaletteView>?
 
     private weak var owner: TerminalWindowController?
+    private weak var quickTerminal: QuickTerminalController?
     private weak var manager: TerminalWindowManager?
     private weak var previousResponder: NSResponder?
     private var model: CommandPaletteModel?
+
+    private var hostWindow: NSWindow? {
+        owner?.window ?? quickTerminal?.panel
+    }
 
     private struct PendingClickDismissal {
         let windowNumber: Int
@@ -29,6 +34,7 @@ final class CommandPalettePanel: NSPanel, CommandPalettePresenting, NSWindowDele
     private var fixedAnchorPoint: NSPoint?
     private var pendingClickDismissal: PendingClickDismissal?
     private var lastPointerScreenLocation: NSPoint?
+    private var isDispatchingMainMenuKeyEquivalent = false
 
     private let defaults: UserDefaults
     private let appModel: AppModel
@@ -90,26 +96,63 @@ final class CommandPalettePanel: NSPanel, CommandPalettePresenting, NSWindowDele
         initialScope: PaletteScope = .root,
         anchor: NSPoint? = nil
     ) {
+        present(
+            owner: controller,
+            quickTerminal: nil,
+            hostWindow: controller.window,
+            manager: manager,
+            initialScope: initialScope,
+            anchor: anchor
+        )
+    }
+
+    func present(
+        for quickTerminal: QuickTerminalController,
+        manager: TerminalWindowManager,
+        initialScope: PaletteScope = .root,
+        anchor: NSPoint? = nil
+    ) {
+        present(
+            owner: nil,
+            quickTerminal: quickTerminal,
+            hostWindow: quickTerminal.panel,
+            manager: manager,
+            initialScope: initialScope,
+            anchor: anchor
+        )
+    }
+
+    private func present(
+        owner: TerminalWindowController?,
+        quickTerminal: QuickTerminalController?,
+        hostWindow: NSWindow?,
+        manager: TerminalWindowManager,
+        initialScope: PaletteScope,
+        anchor: NSPoint?
+    ) {
         if shouldSuppressReopenForCurrentClick() {
             return
         }
         if isVisible {
             // If triggered with the same scope (e.g. ⇧⌘P toggle), dismiss cleanly.
             if case .root = initialScope, model?.isAtRoot == true {
-                dismiss(restoreFocus: true)
+                dismiss(focus: .restorePreviousResponder)
                 return
             }
-            dismiss(restoreFocus: false)
+            dismiss(focus: .none, notifyQuickTerminal: false)
         }
 
-        owner = controller
+        self.owner = owner
+        self.quickTerminal = quickTerminal
         self.manager = manager
-        previousResponder = controller.window?.firstResponder
-        appearance = controller.window?.appearance
+        previousResponder = hostWindow?.firstResponder
+        appearance = hostWindow?.appearance
         fixedAnchorPoint = anchor
+        configureWindow(forQuickTerminal: quickTerminal != nil, hostWindow: hostWindow)
 
         let catalog = CommandPaletteCatalog(
-            owner: controller,
+            owner: owner,
+            quickTerminal: quickTerminal,
             manager: manager,
             appModel: appModel,
             defaults: defaults
@@ -121,20 +164,24 @@ final class CommandPalettePanel: NSPanel, CommandPalettePresenting, NSWindowDele
         paletteModel.onItemsChanged = { [weak self] in
             self?.updatePanelFrame()
         }
-        paletteModel.onRequestDismiss = { [weak self] restoreFocus in
-            self?.dismiss(restoreFocus: restoreFocus)
+        paletteModel.onRequestDismiss = { [weak self] focus in
+            self?.dismiss(focus: focus)
         }
         model = paletteModel
 
         mountContent(for: paletteModel)
-        computeAnchorOrigin(over: controller.window)
+        computeAnchorOrigin(over: hostWindow)
         ignoreStationaryPointer()
         paletteModel.reset(initialScope: initialScope)
         updatePanelFrame()
 
-        controller.window?.addChildWindow(self, ordered: .above)
+        hostWindow?.addChildWindow(self, ordered: .above)
         if NSApp.isActive {
             makeKeyAndOrderFront(nil)
+            paletteModel.requestFieldFocus(moveCaretToEnd: !paletteModel.query.isEmpty)
+        } else if quickTerminal != nil {
+            orderFrontRegardless()
+            makeKey()
             paletteModel.requestFieldFocus(moveCaretToEnd: !paletteModel.query.isEmpty)
         } else {
             orderFront(nil)
@@ -143,7 +190,27 @@ final class CommandPalettePanel: NSPanel, CommandPalettePresenting, NSWindowDele
         installMonitors(manager: manager)
     }
 
+    private func configureWindow(forQuickTerminal isQuickTerminal: Bool, hostWindow: NSWindow?) {
+        if isQuickTerminal {
+            level = hostWindow?.level ?? .floating
+            isFloatingPanel = true
+            hidesOnDeactivate = false
+            canHide = false
+            collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        } else {
+            level = .normal
+            isFloatingPanel = false
+            hidesOnDeactivate = true
+            canHide = true
+            collectionBehavior = []
+        }
+    }
+
     func dismiss(restoreFocus: Bool = true) {
+        dismiss(focus: restoreFocus ? .restorePreviousResponder : .none)
+    }
+
+    func dismiss(focus: PaletteDismissFocus, notifyQuickTerminal: Bool = true) {
         guard !closing else {
             return
         }
@@ -151,24 +218,121 @@ final class CommandPalettePanel: NSPanel, CommandPalettePresenting, NSWindowDele
         recordPointerDismissalIfNeeded()
         model?.cancelDirectoryLoad()
         model?.revertPreviewIfNeeded()
+        let currentHostWindow = hostWindow
+        let currentQuickTerminal = quickTerminal
+        let savedResponder = previousResponder
+        let quickTerminalPanel: QuickTerminalPanel? = if currentQuickTerminal?.isVisible == true {
+            currentHostWindow as? QuickTerminalPanel
+        } else {
+            nil
+        }
         parent?.removeChildWindow(self)
-        orderOut(nil)
         removeMonitors()
-        if restoreFocus, let previousResponder {
-            owner?.window?.makeFirstResponder(previousResponder)
+        // In Quick Terminal, give key status to the panel before this palette orders out.
+        // Otherwise AppKit gives it for a short time to the main window (a regular window),
+        // which then marks its activity as seen.
+        switch focus {
+        case .restorePreviousResponder:
+            if let quickTerminalPanel, let currentQuickTerminal {
+                Self.makeQuickTerminalPanelKey(quickTerminalPanel)
+                orderOut(nil)
+                if let savedResponder,
+                   (savedResponder as? NSView)?.window === quickTerminalPanel || savedResponder === quickTerminalPanel
+                {
+                    quickTerminalPanel.makeFirstResponder(savedResponder)
+                } else if let surface = currentQuickTerminal.focusedController?.surface,
+                          surface.window === quickTerminalPanel
+                {
+                    quickTerminalPanel.makeFirstResponder(surface)
+                }
+            } else {
+                orderOut(nil)
+                if let savedResponder {
+                    currentHostWindow?.makeFirstResponder(savedResponder)
+                }
+            }
+        case .keepHostWindowKey:
+            if let quickTerminalPanel,
+               quickTerminalPanel.attachedSheet == nil,
+               NSApp.modalWindow == nil
+            {
+                Self.makeQuickTerminalPanelKey(quickTerminalPanel)
+            }
+            orderOut(nil)
+        case .none:
+            orderOut(nil)
+            if notifyQuickTerminal {
+                currentQuickTerminal?.handleCommandPaletteDidDismiss()
+            }
         }
         closing = false
+    }
+
+    private static func makeQuickTerminalPanelKey(_ panel: QuickTerminalPanel) {
+        if NSApp.isActive {
+            panel.makeKeyAndOrderFront(nil)
+        } else {
+            panel.orderFrontRegardless()
+            panel.makeKey()
+        }
     }
 
     override func becomeKey() {
         super.becomeKey()
         // Wait for SwiftUI to observe that the panel became key before requesting field focus.
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.isVisible, self.firstResponder === self else {
+            guard let self, self.isVisible else {
                 return
             }
-            self.model?.requestFieldFocus(moveCaretToEnd: !(self.model?.query.isEmpty ?? true))
+            let moveCaretToEnd = !(self.model?.query.isEmpty ?? true)
+            if self.firstResponder === self {
+                self.model?.requestFieldFocus(moveCaretToEnd: moveCaretToEnd)
+            }
+            guard !NSApp.isActive, self.quickTerminal != nil else {
+                return
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isVisible, self.isKeyWindow, !(self.firstResponder is NSTextView) else {
+                    return
+                }
+                self.focusSearchFieldIfNeeded(moveCaretToEnd: moveCaretToEnd)
+            }
         }
+    }
+
+    private func focusSearchFieldIfNeeded(moveCaretToEnd: Bool) {
+        guard isVisible, isKeyWindow else {
+            return
+        }
+        if let editor = firstResponder as? NSTextView {
+            if moveCaretToEnd {
+                let end = (editor.string as NSString).length
+                editor.selectedRange = NSRange(location: end, length: 0)
+            }
+            return
+        }
+        guard let textField = findEditableTextField(in: hostingView) else {
+            return
+        }
+        if makeFirstResponder(textField), let editor = firstResponder as? NSTextView, moveCaretToEnd {
+            let end = (editor.string as NSString).length
+            editor.selectedRange = NSRange(location: end, length: 0)
+        }
+    }
+
+    private func findEditableTextField(in root: NSView?) -> NSTextField? {
+        guard let root else {
+            return nil
+        }
+        if let field = root as? NSTextField, field.isEditable {
+            return field
+        }
+        for subview in root.subviews {
+            if let found = findEditableTextField(in: subview) {
+                return found
+            }
+        }
+        return nil
     }
 
     private func mountContent(for paletteModel: CommandPaletteModel) {
@@ -330,7 +494,7 @@ final class CommandPalettePanel: NSPanel, CommandPalettePresenting, NSWindowDele
         let height = desiredHeight()
         var origin = NSPoint(x: round(fixedCenterX - width / 2), y: round(topEdgeScreenY - height))
 
-        let visible = owner?.window?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
+        let visible = hostWindow?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
         if let visible {
             origin.x = max(visible.minX + 8, min(visible.maxX - width - 8, origin.x))
             origin.y = max(visible.minY + 8, min(visible.maxY - height - 8, origin.y))
@@ -416,7 +580,21 @@ final class CommandPalettePanel: NSPanel, CommandPalettePresenting, NSWindowDele
             model?.cancelAndDismiss()
             return true
         }
-        return super.performKeyEquivalent(with: event)
+        if super.performKeyEquivalent(with: event) {
+            return true
+        }
+        // Over another app (Tecolot not active), AppKit does not send key equivalents to
+        // NSApp.mainMenu, so the Edit menu commands (⌘C, ⌘V, ⌘X, ⌘A, ⌘Z) do not reach the
+        // search field. Send them to the menu, as QuickTerminalPanel does.
+        guard quickTerminal != nil, !NSApp.isActive, !isDispatchingMainMenuKeyEquivalent else {
+            return false
+        }
+        guard !QuickTerminalPanel.shouldSuppressInactiveMenuKeyEquivalent(event) else {
+            return false
+        }
+        isDispatchingMainMenuKeyEquivalent = true
+        defer { isDispatchingMainMenuKeyEquivalent = false }
+        return NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false
     }
 
     private func handleGoToDirectoryShortcut() -> Bool {

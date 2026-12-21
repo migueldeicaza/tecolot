@@ -112,6 +112,39 @@ struct ShellDirectoryReportingTests {
         )
     }
 
+    @Test(arguments: Shell.allCases)
+    func integrationScriptsHaveValidSyntax(shell: Shell) throws {
+        let resources = try #require(Bundle.main.resourceURL)
+        let integration = resources.appendingPathComponent("shell-integration")
+        let scripts: [URL]
+        switch shell {
+        case .zsh:
+            scripts = [
+                integration.appendingPathComponent("zsh/.zshenv"),
+                integration.appendingPathComponent("zsh/tecolot-integration"),
+            ]
+        case .bash:
+            scripts = [
+                integration.appendingPathComponent("bash/tecolot.bash"),
+                integration.appendingPathComponent("bash/bash-preexec.sh"),
+            ]
+        }
+        for scriptURL in scripts {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/" + shell.rawValue)
+            process.arguments = ["-n", scriptURL.path]
+            let stderrPipe = Pipe()
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = stderrPipe
+            try process.run()
+            let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            let stderr = String(data: stderrData, encoding: .utf8) ?? ""
+            #expect(process.terminationStatus == 0, "syntax check failed for \(scriptURL.lastPathComponent): \(stderr)")
+            #expect(stderr.isEmpty, "syntax check wrote stderr for \(scriptURL.lastPathComponent): \(stderr)")
+        }
+    }
+
     private func shellLiteral(_ text: String) -> String {
         "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }

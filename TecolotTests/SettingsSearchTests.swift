@@ -100,7 +100,8 @@ struct SettingsSearchTests {
     }
 
     @Test func keywordsFindRowsThatDoNotShowTheWord() {
-        #expect(ids("transparency") == [.appearanceBackgroundOpacity])
+        #expect(ids("transparency").contains(.appearanceBackgroundOpacity))
+        #expect(ids("transparency").contains(.quickTerminalOpacity))
         #expect(ids("gpu") == [.generalUseMetal])
         #expect(ids("terminfo") == [.terminalDeclareAs])
         #expect(ids("keybindings").contains(.keyboardKeyMappings))
@@ -194,7 +195,9 @@ struct SettingsSearchTests {
     @Test func catalogLookupsMatchTheEntryList() {
         #expect(SettingsCatalog.entries.map(\.id) == SettingID.allCases)
         #expect(SettingsCatalog.entriesByID.count == SettingID.allCases.count)
-        #expect(SettingID.tabsSectionLook.revealTargets == [.tabsIconColor, .tabsGeneratedTitles, .tabsAnimationStyle])
+        #expect(SettingID.tabsSectionLook.revealTargets == [.tabsShowIcons, .tabsIconColor, .tabsGeneratedTitles])
+        #expect(SettingID.tabsShowIcons.entry.breadcrumb == "Tabs \u{203A} Look")
+        #expect(SettingID.tabsAnimationStyle.entry.breadcrumb == "Tabs \u{203A} Layout")
         #expect(SettingID.pageTabs.revealTargets == [])
         #expect(SettingID.appearanceAdvancedFontSettings.revealTargets == [.appearanceFontSmoothing])
         #expect(SettingID.tabsStyle.revealTargets == [.tabsStyle])
@@ -328,13 +331,14 @@ struct SettingsSearchTests {
 
             #expect(controller.reveal(.tabsShowIcons, in: window, allowsFallback: false))
             #expect(controller.revealedIDs == [.tabsShowIcons])
+            #expect(SettingsAnchorRegistry.shared.views(for: .tabsShowIcons, in: window).count >= 2)
 
             #expect(!controller.reveal(.tabsSidebarTextSize, in: window, allowsFallback: false))
             #expect(controller.reveal(.tabsSidebarTextSize, in: window, allowsFallback: true))
             #expect(controller.revealedIDs == [.tabsStyle])
 
             #expect(controller.reveal(.tabsSectionLook, in: window, allowsFallback: false))
-            #expect(controller.revealedIDs == [.tabsIconColor, .tabsGeneratedTitles, .tabsAnimationStyle])
+            #expect(controller.revealedIDs == [.tabsShowIcons, .tabsIconColor, .tabsGeneratedTitles])
             #expect(controller.revealedSection)
 
             // A section that is not on the page falls back to one row, and
