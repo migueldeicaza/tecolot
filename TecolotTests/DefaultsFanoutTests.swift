@@ -224,7 +224,8 @@ struct DefaultsFanoutTests {
             (TabStripPreferences.fillKey, true), (TabStripPreferences.animationStyleKey, "off"),
             (TabStripPreferences.preferGeneratedTitlesKey, false),
             // Off hides the icons: the icon count in the snapshot changes.
-            (TabStripPreferences.trackRunningProgramsKey, false)
+            (TabStripPreferences.trackRunningProgramsKey, false),
+            (TabStripPreferences.lookKey, "mac"),
         ]
         #expect(Set(edits.map(\.0)) == Set(TabStripPreferences.observedKeys))
         for (index, edit) in edits.enumerated() {

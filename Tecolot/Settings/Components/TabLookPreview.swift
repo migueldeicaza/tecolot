@@ -10,6 +10,7 @@ struct TabLookPreview: View {
     let colorMode: TabStripPreferences.ColorMode
     let preferGeneratedTitles: Bool
     let sidebarTextSize: CGFloat
+    var look = TabStripPreferences.lookDefault
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
@@ -113,7 +114,8 @@ struct TabLookPreview: View {
                         selected: true,
                         vertical: false,
                         fontSize: effectiveFontSize,
-                        chrome: chrome
+                        chrome: chrome,
+                        look: look
                     )
                     TabLookPreviewItem(
                         icon: inactiveIcon,
@@ -122,7 +124,8 @@ struct TabLookPreview: View {
                         selected: false,
                         vertical: false,
                         fontSize: effectiveFontSize,
-                        chrome: chrome
+                        chrome: chrome,
+                        look: look
                     )
                 }
                 .frame(maxWidth: 440)
@@ -138,13 +141,14 @@ struct TabLookPreview: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: iconCount)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: colorMode)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: preferGeneratedTitles)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: look)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Tab look preview")
         .accessibilityValue(accessibilitySummary)
     }
 
     private var accessibilitySummary: String {
-        let layoutText = isVertical ? "Sidebar tabs" : "Horizontal tabs"
+        let layoutText = isVertical ? "Sidebar tabs" : "Horizontal tabs, \(look.title) look"
         let iconText = iconCount == 0 ? "no icons" : "\(iconCount) \(iconCount == 1 ? "icon" : "icons")"
         let titleText = preferGeneratedTitles ? "program and folder titles" : "profile titles"
         return "\(layoutText), \(iconText), \(titleText)"
@@ -159,8 +163,31 @@ private struct TabLookPreviewItem: View {
     let vertical: Bool
     let fontSize: CGFloat
     let chrome: TabStripChrome
+    var look = TabStripPreferences.lookDefault
 
     @Environment(\.colorScheme) private var colorScheme
+
+    /// Sidebar rows have the same look in both.
+    private var hasMacLook: Bool {
+        !vertical && look == .mac
+    }
+
+    /// The selected tab shows its close button, as a tab under the pointer does.
+    private var showsClose: Bool {
+        !vertical && selected
+    }
+
+    /// The Mac look keeps a close button slot at the leading edge of every tab.
+    private var leading: CGFloat {
+        if hasMacLook {
+            return 32
+        }
+        return icon == nil ? (vertical ? 11 : 14) : (vertical ? 9 : 10)
+    }
+
+    private var trailing: CGFloat {
+        showsClose && !hasMacLook ? 32 : 10
+    }
 
     private var titleText: AttributedString {
         var result = AttributedString(primaryTitle)
@@ -176,20 +203,41 @@ private struct TabLookPreviewItem: View {
     }
 
     var body: some View {
-        HStack(spacing: vertical ? 5 : 6) {
-            if let icon {
-                Image(nsImage: icon)
-                    .frame(width: icon.size.width, height: 24)
+        HStack(spacing: 0) {
+            if hasMacLook {
+                // A spacer on each side centers the icons and title in the
+                // whole tab, and the minimum lengths keep the edges clear.
+                // A spacer inside a frame does not yield to the title.
+                Spacer(minLength: leading)
+            } else {
+                Spacer()
+                    .frame(width: leading)
             }
-            Text(titleText)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 0)
+            HStack(spacing: vertical ? 5 : 6) {
+                if let icon {
+                    Image(nsImage: icon)
+                        .frame(width: icon.size.width, height: 24)
+                }
+                Text(titleText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: trailing)
         }
-        .padding(.leading, icon == nil ? (vertical ? 11 : 14) : (vertical ? 9 : 10))
-        .padding(.trailing, 10)
         .frame(height: 32)
         .frame(maxWidth: .infinity)
+        .overlay(alignment: hasMacLook ? .leading : .trailing) {
+            if showsClose {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .imageScale(.small)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
+                    .padding(.horizontal, 7)
+                    .id(look)
+                    .transition(.opacity)
+            }
+        }
         .background {
             if selected {
                 Capsule()

@@ -89,8 +89,29 @@ nonisolated struct TabStripPreferences: Equatable {
     /// polls (local, persistent and remote) and hides tab icons.
     static let trackRunningProgramsKey = "trackRunningPrograms"
     static let trackRunningProgramsDefault = true
-    static let observedKeys = [iconCountKey, colorModeKey, fillKey, animationStyleKey, preferGeneratedTitlesKey, trackRunningProgramsKey]
+    static let lookKey = "tabLook"
+    static let lookDefault = Look.tecolot
+    static let observedKeys = [
+        iconCountKey, colorModeKey, fillKey, animationStyleKey, preferGeneratedTitlesKey, trackRunningProgramsKey, lookKey,
+    ]
     enum ColorMode: String { case always, activeTabs, activePanes, never }
+
+    /// How a tab above the terminal arranges its close button, icons and
+    /// title. Sidebar rows look the same in both.
+    enum Look: String, CaseIterable {
+        /// Icons and title at the leading edge, close button at the trailing edge.
+        case tecolot
+        /// Close button at the leading edge, icons and title centered, as in
+        /// the tabs of Safari, Finder and Terminal.
+        case mac
+
+        var title: String {
+            switch self {
+            case .tecolot: "Tecolot"
+            case .mac: "Mac"
+            }
+        }
+    }
 
     /// The source of tab and window titles. The value is kept in the
     /// `preferGeneratedTitlesKey` Bool, so existing choices stay the same.
@@ -127,19 +148,22 @@ nonisolated struct TabStripPreferences: Equatable {
     var fill: Bool
     var animationStyle: String
     var preferGeneratedTitles: Bool
+    var look: Look
 
     init(
         iconCount: Int = Self.iconCountDefault,
         colorMode: ColorMode = Self.colorModeDefault,
         fill: Bool = Self.fillDefault,
         animationStyle: String = Self.animationStyleDefault,
-        preferGeneratedTitles: Bool = Self.preferGeneratedTitlesDefault
+        preferGeneratedTitles: Bool = Self.preferGeneratedTitlesDefault,
+        look: Look = Self.lookDefault
     ) {
         self.iconCount = iconCount
         self.colorMode = colorMode
         self.fill = fill
         self.animationStyle = animationStyle
         self.preferGeneratedTitles = preferGeneratedTitles
+        self.look = look
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -148,6 +172,7 @@ nonisolated struct TabStripPreferences: Equatable {
         fill = defaults.bool(forKey: Self.fillKey)
         animationStyle = defaults.string(forKey: Self.animationStyleKey) ?? Self.animationStyleDefault
         preferGeneratedTitles = defaults.object(forKey: Self.preferGeneratedTitlesKey) as? Bool ?? Self.preferGeneratedTitlesDefault
+        look = defaults.string(forKey: Self.lookKey).flatMap(Look.init(rawValue:)) ?? Self.lookDefault
     }
 
     func colorsTile(selected: Bool, index: Int) -> Bool {
