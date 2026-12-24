@@ -20,6 +20,26 @@
 	<string>Commands you run in $(TECOLOT_APP_NAME) can control other apps to perform tasks such as opening files in your editor.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Commands you run in $(TECOLOT_APP_NAME) can use the microphone for tasks such as voice dictation.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>A program running in $(TECOLOT_APP_NAME) wants to use your camera. $(TECOLOT_APP_NAME) does not use the camera itself.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>A program running in $(TECOLOT_APP_NAME) wants to read your contacts. $(TECOLOT_APP_NAME) does not read them itself.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>A program running in $(TECOLOT_APP_NAME) wants to read your calendars. $(TECOLOT_APP_NAME) does not read them itself.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>A program running in $(TECOLOT_APP_NAME) wants to read and change your calendars. $(TECOLOT_APP_NAME) does not read them itself.</string>
+	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+	<string>A program running in $(TECOLOT_APP_NAME) wants to add events to your calendars. $(TECOLOT_APP_NAME) does not add events itself.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>A program running in $(TECOLOT_APP_NAME) wants to know your location. $(TECOLOT_APP_NAME) does not track location itself.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>$(TECOLOT_APP_NAME) and the programs you run in its terminals use this to find and connect to devices on your local network.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>A program running in $(TECOLOT_APP_NAME) wants to read your reminders. $(TECOLOT_APP_NAME) does not read them itself.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>A program running in $(TECOLOT_APP_NAME) wants to read and change your reminders. $(TECOLOT_APP_NAME) does not read them itself.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>A program running in $(TECOLOT_APP_NAME) wants to record your system's audio. $(TECOLOT_APP_NAME) does not record audio itself.</string>
 	<key>NSAppleScriptEnabled</key>
 	<true/>
 	<key>OSAScriptingDefinition</key>
