@@ -46,6 +46,7 @@ enum SettingID: String, CaseIterable, Hashable {
     case tabsShowIcons
     case tabsIconColor
     case tabsGeneratedTitles
+    case tabsLook
     case tabsSectionSidebar
     case tabsSidebarTextSize
     case tabsSidebarPreserveWidth
@@ -513,7 +514,7 @@ extension SettingID {
                            "Make tab animations natural or snappy, or turn them off.",
                            keywords: ["motion", "turn off animations", "disable animation", "speed"])
         case .tabsSectionLook:
-            return sectionEntry(self, .tabs, "Look", "Choose tab icons, colors and titles.",
+            return sectionEntry(self, .tabs, "Look", "Choose tab icons, colors, titles and the tab look.",
                            keywords: ["appearance"])
         case .tabsShowIcons:
             return settingEntry(self, .tabs, in: .tabsSectionLook, "Show tab icons",
@@ -527,6 +528,12 @@ extension SettingID {
             return settingEntry(self, .tabs, in: .tabsSectionLook, TabStripPreferences.TitleSource.settingTitle,
                            Self.titleSourceSummary,
                            keywords: Self.titleSourceKeywords + ["tab name", "rename", "prefer generated tab titles"])
+        case .tabsLook:
+            return settingEntry(self, .tabs, in: .tabsSectionLook, "Tab look",
+                           "Keep the Tecolot look, or use the Mac look: the close button on the left and the title centered.",
+                           keywords: ["close button", "close tab", "x button", "title alignment", "centered", "centre", "safari"],
+                           note: "Shown when tabs are above the terminal.",
+                           revealedBy: .tabsStyle)
         case .tabsSectionSidebar:
             return sectionEntry(self, .tabs, "Sidebar", "Set the text size, width and gesture of the tab sidebar.",
                            keywords: ["vertical tabs", "side tabs"],

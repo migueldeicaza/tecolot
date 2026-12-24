@@ -72,6 +72,13 @@ final class TabItemView: NSView {
     private var hintNumber: Int?
     private var key = false
     private var chrome = TabStripChrome(theme: nil, opacity: 1, key: false, appearance: .currentDrawing())
+    private var look = TabStripPreferences.lookDefault
+    /// The Mac look keeps the close button in a fixed 32 pt slot at the
+    /// leading edge and centers the icons and title as a group. Sidebar rows
+    /// always have the Tecolot look.
+    private var hasMacLook: Bool {
+        !isSidebarRow && look == .mac
+    }
     private let accessibleClose = TabCloseAccessibilityElement()
     override func accessibilityChildren() -> [Any]? {
         [accessibleClose]
@@ -195,6 +202,7 @@ final class TabItemView: NSView {
         }
         titleField.stringValue = tab.title
         toolTip = tab.title
+        look = preferences.look
         iconCount = min(isSidebarRow ? 3 : 5, min(preferences.iconCount, tab.loadedWorkspace?.controllers.count ?? 0))
         icon.isHidden = iconCount == 0
         if let workspace = tab.loadedWorkspace, iconCount > 0 {
@@ -371,7 +379,8 @@ final class TabItemView: NSView {
         hint.textColor = .secondaryLabelColor
         hint.layer?.borderColor = NSColor.secondaryLabelColor.withAlphaComponent(0.3).cgColor
         divider.layer?.backgroundColor = NSColor.separatorColor.cgColor
-        statusIndicatorHost.isHidden = !closeButton.isHidden || hintNumber != nil
+        // The Mac look has the close button at the other edge, so the status stays in view.
+        statusIndicatorHost.isHidden = hintNumber != nil || (!hasMacLook && !closeButton.isHidden)
         let showOtherGlyph = isOtherWindow && !isDragLifted && closeButton.isHidden && hintNumber == nil && !workingDots.visible
         otherWindowGlyph.isHidden = !showOtherGlyph
         otherWindowGlyph.alphaValue = isSelectedInOtherWindow ? 0.9 : 0.52
@@ -384,13 +393,41 @@ final class TabItemView: NSView {
         otherWindowSurface.frame = bounds.insetBy(dx: 0, dy: 1)
         hover.frame = bounds.insetBy(dx: 0, dy: isSidebarRow ? 1 : 0)
         let stackWidth = iconCount > 0 ? (isSidebarRow ? 24 : 24 + CGFloat(iconCount - 1) * 6) : 0
-        icon.frame = NSRect(x: isSidebarRow ? 9 : 10.5, y: 4, width: stackWidth, height: 24)
-        let start: CGFloat = isSidebarRow ? (iconCount == 0 ? 11 : 38) : (iconCount == 0 ? 16.5 : (iconCount == 1 ? 44 : 42.5 + CGFloat(iconCount - 1) * 6))
-        let accessory: CGFloat =
-            hintNumber != nil
-                ? 38
-                : (!closeButton.isHidden || workingDots.visible || !otherWindowGlyph.isHidden ? 32 : 10.5)
-        titleClip.frame = NSRect(x: start, y: 7, width: max(0, bounds.width - start - accessory), height: 18)
+        let start: CGFloat
+        if isSidebarRow {
+            icon.frame = NSRect(x: 9, y: 4, width: stackWidth, height: 24)
+            start = iconCount == 0 ? 11 : 38
+            let accessory: CGFloat =
+                hintNumber != nil
+                    ? 38
+                    : (!closeButton.isHidden || workingDots.visible || !otherWindowGlyph.isHidden ? 32 : 10.5)
+            titleClip.frame = NSRect(x: start, y: 7, width: max(0, bounds.width - start - accessory), height: 18)
+        } else {
+            // Without icons the badge sits before the title, so a Mac-look tab makes room for it after the close slot.
+            let macLead: CGFloat = iconCount == 0 && statusBadge.showsBadge ? 40 : 32
+            let lead: CGFloat = hasMacLook ? macLead : (iconCount == 0 ? 16.5 : 10.5)
+            let trail: CGFloat =
+                hintNumber != nil
+                    ? 38
+                    : ((!hasMacLook && !closeButton.isHidden) || workingDots.visible ? 32 : 10.5)
+            let gap: CGFloat = iconCount == 0 ? 0 : (iconCount == 1 ? 9.5 : 8)
+            var x = lead
+            if hasMacLook {
+                // Center the icons and title in the cell, between the close slot and the trailing accessory.
+                let room = max(0, bounds.width - lead - trail - stackWidth - gap)
+                let title = editor != nil ? room : min(room, ceil(titleField.intrinsicContentSize.width))
+                let group = stackWidth + gap + title
+                x = max(lead, min((bounds.width - group) / 2, bounds.width - trail - group))
+                if stackWidth > 0 {
+                    // A narrow tab slides the icons under the close slot before they leave the cell.
+                    x = max(10.5, min(x, bounds.width - 10.5 - stackWidth))
+                }
+                x = (x * 2).rounded() / 2
+            }
+            icon.frame = NSRect(x: x, y: 4, width: stackWidth, height: 24)
+            start = x + stackWidth + gap
+            titleClip.frame = NSRect(x: start, y: 7, width: max(0, bounds.width - trail - start), height: 18)
+        }
         titleField.frame = NSRect(
             x: 0, y: 0, width: max(titleClip.bounds.width, titleField.intrinsicContentSize.width), height: 18
         )
@@ -407,7 +444,7 @@ final class TabItemView: NSView {
             (titleField.frame.width > titleClip.bounds.width ? NSColor.clear : .black).cgColor,
         ]
         CATransaction.commit()
-        closeButton.frame = NSRect(x: bounds.width - 27, y: 6, width: 20, height: 20)
+        closeButton.frame = NSRect(x: hasMacLook ? 7 : bounds.width - 27, y: 6, width: 20, height: 20)
         if let window {
             accessibleClose.setAccessibilityFrame(window.convertToScreen(convert(closeButton.frame, to: nil)))
         }
@@ -416,7 +453,7 @@ final class TabItemView: NSView {
         otherWindowGlyph.frame = NSRect(x: bounds.width - 25, y: 9, width: 15, height: 14)
         // Index zero is the front card, even when the fan has several tiles.
         badgeHost.frame = NSRect(
-            x: iconCount > 0 ? 23 : 4,
+            x: isSidebarRow ? (iconCount > 0 ? 23 : 4) : (iconCount > 0 ? icon.frame.minX + 12.5 : start - 12.5),
             y: isSidebarRow ? 1 + CGFloat(max(0, iconCount - 1)) * 1.25 : 2,
             width: 13,
             height: 13
@@ -431,6 +468,10 @@ final class TabItemView: NSView {
         mute.frame = NSRect(x: bounds.width - 41, y: 10, width: 12, height: 12)
         divider.frame = NSRect(x: bounds.width - 1, y: 7, width: 1, height: 18)
         editor?.frame = NSRect(x: start - 2, y: 5, width: max(20, bounds.width - start - 26), height: 22)
+        // In a narrow Mac-look tab the close button covers the icons while it shows.
+        let covers = hasMacLook && !closeButton.isHidden
+        icon.isHidden = iconCount == 0 || (covers && icon.frame.intersects(closeButton.frame))
+        badgeHost.isHidden = covers && badgeHost.frame.intersects(closeButton.frame)
     }
 
     override func updateTrackingAreas() {
@@ -577,6 +618,8 @@ final class TabItemView: NSView {
             self.editor?.removeFromSuperview()
             self.editor = nil
             self.titleClip.isHidden = false
+            // The Mac look centers the title again after a cancelled rename.
+            self.needsLayout = true
             self.controller?.focusSelectedTerminal()
             onFinish?()
         }

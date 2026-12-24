@@ -24,6 +24,10 @@ final class ProgramStatusBadgeView: NSView {
         return badge
     }
 
+    var showsBadge: Bool {
+        Self.visibleBadge(for: status) != nil
+    }
+
     /// Updates glyph, color and badge transition animations only when presentation changes.
     func configure(_ status: TabStatus, background: NSColor, colored: Bool) {
         let previous = Self.visibleBadge(for: self.status)

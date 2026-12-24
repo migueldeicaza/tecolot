@@ -107,6 +107,9 @@ struct SettingsSearchTests {
         #expect(ids("keybindings").contains(.keyboardKeyMappings))
         // The old title, which is also the Terminal menu's wording.
         #expect(ids("use option as meta") == [.keyboardOptionAsMeta])
+        #expect(ids("tab look").first == .tabsLook)
+        #expect(ids("close button").contains(.tabsLook))
+        #expect(ids("title alignment").contains(.tabsLook))
     }
 
     @Test func titleSourceIsFoundByTheEscapeSequenceWords() {
@@ -195,7 +198,7 @@ struct SettingsSearchTests {
     @Test func catalogLookupsMatchTheEntryList() {
         #expect(SettingsCatalog.entries.map(\.id) == SettingID.allCases)
         #expect(SettingsCatalog.entriesByID.count == SettingID.allCases.count)
-        #expect(SettingID.tabsSectionLook.revealTargets == [.tabsShowIcons, .tabsIconColor, .tabsGeneratedTitles])
+        #expect(SettingID.tabsSectionLook.revealTargets == [.tabsShowIcons, .tabsIconColor, .tabsGeneratedTitles, .tabsLook])
         #expect(SettingID.tabsShowIcons.entry.breadcrumb == "Tabs \u{203A} Look")
         #expect(SettingID.tabsAnimationStyle.entry.breadcrumb == "Tabs \u{203A} Layout")
         #expect(SettingID.pageTabs.revealTargets == [])
@@ -338,7 +341,7 @@ struct SettingsSearchTests {
             #expect(controller.revealedIDs == [.tabsStyle])
 
             #expect(controller.reveal(.tabsSectionLook, in: window, allowsFallback: false))
-            #expect(controller.revealedIDs == [.tabsShowIcons, .tabsIconColor, .tabsGeneratedTitles])
+            #expect(controller.revealedIDs == [.tabsShowIcons, .tabsIconColor, .tabsGeneratedTitles, .tabsLook])
             #expect(controller.revealedSection)
 
             // A section that is not on the page falls back to one row, and

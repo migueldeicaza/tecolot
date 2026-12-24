@@ -16,6 +16,7 @@ struct TabsSettingsView: View {
     @AppStorage(TabStripPreferences.colorModeKey) private var color = TabStripPreferences.colorModeDefault.rawValue
     @AppStorage(TabStripPreferences.animationStyleKey) private var animation = TabStripPreferences.animationStyleDefault
     @AppStorage(TabStripPreferences.preferGeneratedTitlesKey) private var preferGeneratedTitles = TabStripPreferences.preferGeneratedTitlesDefault
+    @AppStorage(TabStripPreferences.lookKey) private var look = TabStripPreferences.lookDefault
 
     private var currentStyle: SidebarPreferences.Style {
         tabStyle == "vertical" ? (sidebarPosition == "right" ? .right : .left) : .above
@@ -80,7 +81,8 @@ struct TabsSettingsView: View {
                     iconCount: effectivePreviewIconCount,
                     colorMode: previewColorMode,
                     preferGeneratedTitles: preferGeneratedTitles,
-                    sidebarTextSize: resolvedSidebarTextSize
+                    sidebarTextSize: resolvedSidebarTextSize,
+                    look: look
                 )
                 .settingsAnchor(.tabsShowIcons)
                 Picker(SettingID.tabsShowIcons.title, selection: iconSelection) {
@@ -104,6 +106,14 @@ struct TabsSettingsView: View {
                 }
                 .settingsAnchor(.tabsIconColor)
                 TitleSourcePicker(setting: .tabsGeneratedTitles)
+                if tabStyle == "horizontal" {
+                    Picker(SettingID.tabsLook.title, selection: $look) {
+                        ForEach(TabStripPreferences.Look.allCases, id: \.self) {
+                            Text($0.title).tag($0)
+                        }
+                    }
+                    .settingsAnchor(.tabsLook)
+                }
             }
             if tabStyle == "vertical" {
                 Section(SettingID.tabsSectionSidebar.title) {

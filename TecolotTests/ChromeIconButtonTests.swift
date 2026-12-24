@@ -242,6 +242,117 @@ struct ChromeIconButtonTests {
         #expect(!cell.closeButton.hoverState.highlighted)
     }
 
+    /// A strip cell laid out for a look, with the status of a tab that is not selected by the pointer.
+    private func stripCell(
+        look: TabStripPreferences.Look, icons: Int, title: String? = nil, width: CGFloat
+    ) -> TabItemView {
+        let tab = TerminalTab(startsProcesses: false)
+        tab.customName = title
+        let cell = TabItemView(tab: tab, controller: nil)
+        cell.frame = NSRect(x: 0, y: 0, width: width, height: 32)
+        cell.configure(
+            selected: true, key: false,
+            chrome: TabStripChrome(theme: nil, opacity: 1, key: false, appearance: cell.effectiveAppearance),
+            preferences: TabStripPreferences(iconCount: icons, look: look)
+        )
+        cell.layoutSubtreeIfNeeded()
+        return cell
+    }
+
+    @Test func tecolotLookKeepsTheCloseButtonAtTheTrailingEdge() throws {
+        let plain = stripCell(look: .tecolot, icons: 0, width: 200)
+        #expect(plain.closeButton.frame.minX == plain.bounds.width - 27)
+        #expect(try #require(plain.titleField.superview?.frame.minX) == 16.5)
+
+        let withIcon = stripCell(look: .tecolot, icons: 1, width: 200)
+        try #require(!withIcon.icon.isHidden)
+        #expect(withIcon.icon.frame.minX == 10.5)
+        #expect(try #require(withIcon.titleField.superview?.frame.minX) == 44)
+    }
+
+    @Test func macLookPutsTheCloseButtonInTheLeadingSlot() throws {
+        let cell = stripCell(look: .mac, icons: 0, width: 200)
+        #expect(cell.closeButton.frame.minX == 7)
+        #expect(try #require(cell.titleField.superview?.frame.minX) >= 32)
+    }
+
+    @Test func macLookCentersAShortTitle() throws {
+        let cell = stripCell(look: .mac, icons: 0, title: "Hi", width: 240)
+        let titleStart = try #require(cell.titleField.superview?.frame.minX)
+        let titleMid = titleStart + cell.titleField.intrinsicContentSize.width / 2
+        #expect(abs(titleMid - cell.bounds.midX) <= 1)
+    }
+
+    @Test func macLookCentersTheIconAndTitleAsAGroup() throws {
+        let cell = stripCell(look: .mac, icons: 1, title: "Hi", width: 240)
+        try #require(!cell.icon.isHidden)
+        let titleStart = try #require(cell.titleField.superview?.frame.minX)
+        // The icon keeps the 9.5 pt gap to the title of the Tecolot look, and clears the close slot.
+        #expect(titleStart - cell.icon.frame.maxX == 9.5)
+        #expect(cell.icon.frame.minX >= 32)
+        let groupMid = (cell.icon.frame.minX + titleStart + cell.titleField.intrinsicContentSize.width) / 2
+        #expect(abs(groupMid - cell.bounds.midX) <= 1)
+    }
+
+    @Test func macLookKeepsALongTitleBetweenTheCloseSlotAndTheTrailingEdge() throws {
+        let cell = stripCell(
+            look: .mac, icons: 0, title: String(repeating: "Verbose Tab Title ", count: 10), width: 200
+        )
+        let clip = try #require(cell.titleField.superview?.frame)
+        #expect(clip.minX == 32)
+        #expect(clip.maxX == cell.bounds.width - 10.5)
+    }
+
+    @Test func macLookCentersTheTitleAgainAfterACancelledRename() throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 240, height: 32),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        let cell = stripCell(look: .mac, icons: 0, title: "Hi", width: 240)
+        try #require(window.contentView).addSubview(cell)
+        cell.layoutSubtreeIfNeeded()
+        let centered = try #require(cell.titleField.superview?.frame)
+        cell.beginRename()
+        #expect(try #require(cell.titleField.superview?.frame.minX) == 32)
+
+        let editor = try #require(cell.subviews.compactMap { $0 as? InlineNameField }.first)
+        editor.cancel()
+        cell.layoutSubtreeIfNeeded()
+        #expect(editor.superview == nil)
+        #expect(cell.titleField.superview?.frame == centered)
+    }
+
+    @Test func macLookKeepsTheBadgeInViewWhileHovering() throws {
+        let cell = stripCell(
+            look: .mac, icons: 0, title: String(repeating: "Verbose Tab Title ", count: 10), width: 200
+        )
+        let pane = try #require(cell.tab.loadedWorkspace?.controllers.first)
+        pane.programStatus.noteNotification(isSeen: false)
+        cell.configure(
+            selected: true, key: true,
+            chrome: TabStripChrome(theme: nil, opacity: 1, key: true, appearance: cell.effectiveAppearance),
+            preferences: TabStripPreferences(iconCount: 0, look: .mac)
+        )
+        let enter = try #require(NSEvent.enterExitEvent(
+            with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+            context: nil, eventNumber: 0, trackingNumber: 0, userData: nil
+        ))
+        cell.mouseEntered(with: enter)
+        cell.layoutSubtreeIfNeeded()
+        #expect(!cell.closeButton.isHidden)
+        #expect(!cell.badgeHost.isHidden)
+        #expect(!cell.badgeHost.frame.intersects(cell.closeButton.frame))
+    }
+
+    @Test func macLookKeepsTheIconInsideTheNarrowestTab() throws {
+        let cell = stripCell(look: .mac, icons: 1, title: "Hi", width: 66)
+        #expect(cell.icon.frame.minX >= 10.5)
+        #expect(cell.icon.frame.maxX <= cell.bounds.width - 10.5)
+        // The close button is hidden without the pointer, so the icon it would cover shows.
+        #expect(cell.closeButton.isHidden)
+        #expect(!cell.icon.isHidden)
+    }
+
     @Test func selectionSurfaceAnimatesGlassSublayerWithBoundsChange() {
         let surface = TabSelectionSurfaceView(frame: NSRect(x: 0, y: 0, width: 120, height: 32))
         surface.move(to: NSRect(x: 10, y: 0, width: 120, height: 32), animated: false)
