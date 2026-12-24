@@ -403,7 +403,9 @@ final class TabItemView: NSView {
                     : (!closeButton.isHidden || workingDots.visible || !otherWindowGlyph.isHidden ? 32 : 10.5)
             titleClip.frame = NSRect(x: start, y: 7, width: max(0, bounds.width - start - accessory), height: 18)
         } else {
-            let lead: CGFloat = hasMacLook ? 32 : (iconCount == 0 ? 16.5 : 10.5)
+            // Without icons the badge sits before the title, so a Mac-look tab makes room for it after the close slot.
+            let macLead: CGFloat = iconCount == 0 && statusBadge.showsBadge ? 40 : 32
+            let lead: CGFloat = hasMacLook ? macLead : (iconCount == 0 ? 16.5 : 10.5)
             let trail: CGFloat =
                 hintNumber != nil
                     ? 38
@@ -616,6 +618,8 @@ final class TabItemView: NSView {
             self.editor?.removeFromSuperview()
             self.editor = nil
             self.titleClip.isHidden = false
+            // The Mac look centers the title again after a cancelled rename.
+            self.needsLayout = true
             self.controller?.focusSelectedTerminal()
             onFinish?()
         }

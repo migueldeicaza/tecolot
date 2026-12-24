@@ -303,6 +303,47 @@ struct ChromeIconButtonTests {
         #expect(clip.maxX == cell.bounds.width - 10.5)
     }
 
+    @Test func macLookCentersTheTitleAgainAfterACancelledRename() throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 240, height: 32),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        let cell = stripCell(look: .mac, icons: 0, title: "Hi", width: 240)
+        try #require(window.contentView).addSubview(cell)
+        cell.layoutSubtreeIfNeeded()
+        let centered = try #require(cell.titleField.superview?.frame)
+        cell.beginRename()
+        #expect(try #require(cell.titleField.superview?.frame.minX) == 32)
+
+        let editor = try #require(cell.subviews.compactMap { $0 as? InlineNameField }.first)
+        editor.cancel()
+        cell.layoutSubtreeIfNeeded()
+        #expect(editor.superview == nil)
+        #expect(cell.titleField.superview?.frame == centered)
+    }
+
+    @Test func macLookKeepsTheBadgeInViewWhileHovering() throws {
+        let cell = stripCell(
+            look: .mac, icons: 0, title: String(repeating: "Verbose Tab Title ", count: 10), width: 200
+        )
+        let pane = try #require(cell.tab.loadedWorkspace?.controllers.first)
+        pane.programStatus.noteNotification(isSeen: false)
+        cell.configure(
+            selected: true, key: true,
+            chrome: TabStripChrome(theme: nil, opacity: 1, key: true, appearance: cell.effectiveAppearance),
+            preferences: TabStripPreferences(iconCount: 0, look: .mac)
+        )
+        let enter = try #require(NSEvent.enterExitEvent(
+            with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+            context: nil, eventNumber: 0, trackingNumber: 0, userData: nil
+        ))
+        cell.mouseEntered(with: enter)
+        cell.layoutSubtreeIfNeeded()
+        #expect(!cell.closeButton.isHidden)
+        #expect(!cell.badgeHost.isHidden)
+        #expect(!cell.badgeHost.frame.intersects(cell.closeButton.frame))
+    }
+
     @Test func macLookKeepsTheIconInsideTheNarrowestTab() throws {
         let cell = stripCell(look: .mac, icons: 1, title: "Hi", width: 66)
         #expect(cell.icon.frame.minX >= 10.5)
