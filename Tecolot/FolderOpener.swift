@@ -4,7 +4,9 @@
 //
 //  Opens terminals at folders handed over by Finder: the "New Tecolot
 //  Window Here" and "New Tecolot Tab Here" services (declared under
-//  NSServices in Info.plist) that Finder lists in its context menu.
+//  NSServices in Info.plist) that Finder lists in its context menu. Also
+//  the folders that other apps, the `open` command and drops on the Dock
+//  icon ask Tecolot to open (declared under CFBundleDocumentTypes).
 //
 
 import AppKit
@@ -87,6 +89,18 @@ final class FolderServiceProvider: NSObject {
     /// request can arrive before the restoration: the folders must open
     /// after the restored windows, on top of them.
     private var pendingRequests: [() -> Void]? = []
+
+    /// Opens the folders that the app was asked to open, each in a new
+    /// window. This is not a service, but it can launch the app as one can.
+    func openWindows(at urls: [URL]) {
+        let directories = FolderOpener.directories(from: urls)
+        guard !directories.isEmpty else {
+            return
+        }
+        perform {
+            FolderOpener.openWindows(at: directories)
+        }
+    }
 
     @objc func openWindowHere(
         _ pasteboard: NSPasteboard,
