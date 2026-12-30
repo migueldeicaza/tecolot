@@ -1050,9 +1050,16 @@ public final class SessionHost: @unchecked Sendable {
             }
         }
         let scale = sizeOwner?.scale ?? 0
+        var cellSizeChanged = false
         events.withLock {
+            let previousCellSize = $0.cellSize
             $0.windowSize = (columns, rows, size.cellWidth, size.cellHeight)
             if size.cellWidth > 0 {
+                if size.cellHeight > 0 {
+                    cellSizeChanged =
+                        previousCellSize?.width != size.cellWidth ||
+                        previousCellSize?.height != size.cellHeight
+                }
                 $0.cellSize = (size.cellWidth, size.cellHeight)
             }
             if scale > 0 {
@@ -1067,6 +1074,11 @@ public final class SessionHost: @unchecked Sendable {
             }
             signal()
             onGridChange?(columns, rows)
+        } else if cellSizeChanged {
+            for client in attachedClients {
+                client.needsFrame = true
+            }
+            signal()
         }
     }
 

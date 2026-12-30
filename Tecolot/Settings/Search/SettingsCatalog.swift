@@ -953,7 +953,7 @@ extension SettingID {
         case .terminalReportSixel:
             return settingEntry(self, .terminal, "Report Sixel graphics support",
                            "Advertise Sixel support to terminal programs.",
-                           keywords: ["sixel", "images", "graphics", "kitty", "DA1", "yazi", "viu"])
+                           keywords: ["sixel", "images", "graphics", "kitty", "DA1", "yazi", "viu", "lsix", "tmux"])
         case .terminalLimitScrollback:
             return settingEntry(self, .terminal, "Limit scrollback",
                            "Keep a set number of lines of history, not all of them.",

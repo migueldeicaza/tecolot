@@ -27,9 +27,9 @@ extension ProfileSettingsPage {
                 .settingsAnchor(.terminalScreenChecksum)
                 Toggle(isOn: binding(\.reportSixel)) {
                     Text(SettingID.terminalReportSixel.title)
-                    Text("Some older commands default to Sixel even when the more capable Kitty graphics protocol is available.")
+                    Text("Some older commands default to Sixel even when the more capable Kitty graphics protocol is available. Applies to new tabs and windows.")
                 }
-                .help("Advertise Sixel support in device attributes (DA1) and TERM_FEATURES. Keep this off so programs such as yazi and viu prefer Kitty or iTerm2 graphics with full alpha transparency. Programs that send Sixel directly still render.")
+                .help("Advertise Sixel support in device attributes (DA1) and TERM_FEATURES. Keep this off so programs such as yazi and viu prefer Kitty or iTerm2 graphics with full alpha transparency; turn it on for Sixel-only tools such as lsix or tmux Sixel passthrough. Programs that send Sixel directly still render. Applies to new tabs and windows.")
                 .settingsAnchor(.terminalReportSixel)
                 Toggle(SettingID.terminalLimitScrollback.title, isOn: Binding(
                     get: {
