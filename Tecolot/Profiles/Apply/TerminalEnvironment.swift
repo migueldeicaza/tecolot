@@ -83,7 +83,8 @@ public enum TerminalEnvironment {
     public static func base(
         parentEnvironment: [String: String] = ProcessInfo.processInfo.environment,
         termName: String,
-        linkOsc8: Bool = true
+        linkOsc8: Bool = true,
+        reportSixel: Bool = false
     ) -> [String] {
         var environment = parentEnvironment
 
@@ -118,7 +119,10 @@ public enum TerminalEnvironment {
                 .path
         }
         environment["COLORTERM"] = "truecolor"
-        environment["TERM_FEATURES"] = TerminalFeatureReporting.featureString(linkOsc8: linkOsc8)
+        environment["TERM_FEATURES"] = TerminalFeatureReporting.featureString(
+            linkOsc8: linkOsc8,
+            reportSixel: reportSixel
+        )
         return encoded(environment)
     }
 

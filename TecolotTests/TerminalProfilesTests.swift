@@ -969,7 +969,8 @@ final class TerminalEnvironmentVariableTests {
 
 final class TerminalFeatureReportingTests {
     @Test func featureStringMatchesSwiftTermCapabilities() {
-        #expect(TerminalFeatureReporting.featureString == "T3CwLrMSc7UUw18Ts3BFGsSyHSxP")
+        #expect(TerminalFeatureReporting.featureString == "T3CwLrMSc7UUw18Ts3BFGsSyHP")
+        #expect(!TerminalFeatureReporting.featureString.contains("Sx"))
         #expect(TerminalFeatureReporting.featureString.utf8.allSatisfy { byte in
             (byte >= 0x30 && byte <= 0x39) ||
                 (byte >= 0x41 && byte <= 0x5a) ||
@@ -977,9 +978,10 @@ final class TerminalFeatureReportingTests {
         })
     }
 
-    @Test func terminalOptionsUseTheSameFeatureReport() {
+    @Test func terminalOptionsUseTheSameFeatureReportAndDisableSixelReporting() {
         let options = ProfileApplier.terminalOptions(for: TerminalProfile(name: "Test"))
         #expect(options.featureReport == TerminalFeatureReporting.featureString)
+        #expect(options.enableSixelReported == false)
     }
 }
 
@@ -1245,6 +1247,44 @@ struct Osc8ProfileTests {
             ProfileApplier.apply(profile: profile, themeStore: themes, isDark: true, to: view)
             #expect(view.enableOsc8Hyperlinks == enabled)
         }
+    }
+}
+
+@Suite("Sixel reporting profile setting")
+@MainActor
+struct SixelReportingProfileTests {
+    @Test func missingSettingIsOff() throws {
+        let profile = try JSONDecoder().decode(TerminalProfile.self, from: Data(#"{"name":"Old profile"}"#.utf8))
+        #expect(!profile.reportSixel)
+        #expect(!ProfileApplier.terminalOptions(for: profile).enableSixelReported)
+    }
+
+    @Test func enabledSettingSurvivesEncoding() throws {
+        var profile = TerminalProfile(name: "Test")
+        profile.reportSixel = true
+        let data = try JSONEncoder().encode(profile)
+        #expect(try JSONDecoder().decode(TerminalProfile.self, from: data) == profile)
+    }
+
+    @Test(arguments: [true, false]) func optionsEnvironmentAndPersistentLaunchMatchSetting(enabled: Bool) {
+        var profile = TerminalProfile(name: "Test")
+        profile.reportSixel = enabled
+        let options = ProfileApplier.terminalOptions(for: profile)
+        #expect(options.enableSixelReported == enabled)
+        #expect(options.featureReport?.contains("Sx") == enabled)
+        let launch = ProfileApplier.launchParameters(for: profile)
+        let features = launch.environment.first {
+            $0.hasPrefix("TERM_FEATURES=")
+        }
+        #expect(features?.contains("Sx") == enabled)
+
+        let remoteLaunch = PersistentSessions.makeRemoteLaunch(profile: profile, destination: "host")
+        #expect(remoteLaunch.reportSixel == enabled)
+        #expect(remoteLaunch.featureReport?.contains("Sx") == enabled)
+        let remoteFeatures = remoteLaunch.environment.first {
+            $0.hasPrefix("TERM_FEATURES=")
+        }
+        #expect(remoteFeatures?.contains("Sx") == enabled)
     }
 }
 

@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+    import Darwin
+#elseif canImport(Glibc)
+    import Glibc
+#endif
 import Synchronization
 import Testing
 import TecolotSessionDirectory
@@ -737,6 +742,48 @@ struct SessionHostProcessTests {
         }
         #expect(exited.isSet)
         client.close()
+    }
+
+    @Test func cellSizeChangeUpdatesPTYPixelDimensions() async throws {
+        let host = makeHost(
+            columns: 41,
+            rows: 10,
+            executable: "/bin/sh",
+            arguments: ["-c", "echo ready; sleep 30"]
+        )
+        try host.start()
+        let initialSize = WireGridSize(columns: 41, rows: 10, cellWidth: 10, cellHeight: 20)
+        let client = try TestClient(host: host, size: initialSize)
+        defer {
+            client.channel.send(TerminateMessage(signal: SIGTERM))
+            client.close()
+        }
+        try await client.waitForScreen(containing: "ready", timeout: 10)
+
+        func ptyWindowSize() -> winsize {
+            var ws = winsize()
+            #if os(macOS)
+                _ = ioctl(host.process.childfd, TIOCGWINSZ, &ws)
+            #else
+                _ = ioctl(host.process.childfd, UInt(TIOCGWINSZ), &ws)
+            #endif
+            return ws
+        }
+
+        let initial = ptyWindowSize()
+        #expect(initial.ws_col == 41)
+        #expect(initial.ws_row == 10)
+        #expect(initial.ws_xpixel == 410)
+        #expect(initial.ws_ypixel == 200)
+
+        // Change only cell size to 20x40 while keeping the 41x10 grid.
+        client.channel.send(ResizeMessage(
+            size: WireGridSize(columns: 41, rows: 10, cellWidth: 20, cellHeight: 40)
+        ))
+        try await client.wait("pty pixel size updated", timeout: 5) { _ in
+            let ws = ptyWindowSize()
+            return ws.ws_col == 41 && ws.ws_row == 10 && ws.ws_xpixel == 820 && ws.ws_ypixel == 400
+        }
     }
 }
 
