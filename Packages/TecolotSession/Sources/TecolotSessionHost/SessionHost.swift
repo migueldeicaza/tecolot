@@ -236,6 +236,7 @@ public final class SessionHost: @unchecked Sendable {
         options.cursorStyle = WireMapping.cursorStyle(launch.cursorStyle)
         options.featureReport = launch.featureReport
         options.enableRectangularAreaChecksum = launch.screenChecksumReports ?? false
+        options.enableSixelReported = launch.reportSixel ?? false
         if let limit = launch.kittyGraphicsStorageLimit {
             options.kittyGraphics = KittyGraphicsConfiguration(
                 storageLimitBytesPerScreen: limit,
@@ -1505,6 +1506,7 @@ public final class SessionHost: @unchecked Sendable {
                     line: placement.isVirtual ? 0 : line, column: geometry.column,
                     columns: geometry.columns, rows: geometry.rows,
                     pixelOffsetX: placement.pixelOffsetX, pixelOffsetY: placement.pixelOffsetY,
+                    pixelWidth: placement.pixelWidth, pixelHeight: placement.pixelHeight,
                     zIndex: placement.zIndex, isVirtual: placement.isVirtual,
                     insertionOrder: placement.insertionOrder
                 )
@@ -1525,7 +1527,10 @@ public final class SessionHost: @unchecked Sendable {
         }
         return WireKittyState(
             generation: placements.isEmpty ? 0 : kitty.storageGeneration,
-            images: images, placements: placements
+            images: images,
+            placements: placements,
+            cellWidth: placements.isEmpty ? 0 : kitty.cellWidth,
+            cellHeight: placements.isEmpty ? 0 : kitty.cellHeight
         )
     }
 

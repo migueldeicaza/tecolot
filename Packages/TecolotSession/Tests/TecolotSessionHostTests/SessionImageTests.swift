@@ -2,6 +2,7 @@ import Foundation
 import Synchronization
 import SwiftTerm
 import Testing
+import TecolotSessionDirectory
 import TecolotWire
 @testable import TecolotSessionHost
 #if canImport(ImageIO)
@@ -301,6 +302,48 @@ struct SessionImageTests {
                 ($0.frames.compactMap(\.modes).last?.input ?? 0) & (1 << 16) != 0
             }
         }
+        client.channel.close()
+    }
+
+    @Test func sessionHostHonorsReportSixelFlagAndForwardsKittyPixelGeometry() async throws {
+        let defaultHost = makeHost(columns: 40, rows: 10)
+        #expect(defaultHost.terminal.options.enableSixelReported == false)
+
+        let enabledLaunch = SessionLaunch(
+            executable: "/bin/sh",
+            environment: [],
+            columns: 40,
+            rows: 10,
+            reportSixel: true
+        )
+        let enabledHost = SessionHost(id: "sixel-on", launch: enabledLaunch)
+        #expect(enabledHost.terminal.options.enableSixelReported == true)
+
+        let client = try TestClient(host: defaultHost, size: Self.size)
+        _ = try await client.wait("screen") {
+            $0.lastFrame != nil
+        }
+
+        // Send a native-size 15x25 Kitty image (omitting c= and r=) over 10x20 cells.
+        let pixels = [UInt8](repeating: 255, count: 15 * 25 * 4)
+        let encoded = Data(pixels).base64EncodedString()
+        defaultHost.inject("\u{1b}_Ga=T,f=32,s=15,v=25,i=9,p=1,C=1,q=2;\(encoded)\u{1b}\\")
+
+        var state: WireKittyState?
+        _ = try await client.wait("native kitty placement") { client in
+            state = client.state.withLock {
+                $0.frames.compactMap(\.kitty).last
+            }
+            return state?.placements.contains { $0.kittyID == 9 } == true
+        }
+        let kittyState = try #require(state)
+        #expect(kittyState.cellWidth == 10)
+        #expect(kittyState.cellHeight == 20)
+        let placement = try #require(kittyState.placements.first { $0.kittyID == 9 })
+        #expect(placement.columns == 2)
+        #expect(placement.rows == 2)
+        #expect(placement.pixelWidth == 15)
+        #expect(placement.pixelHeight == 25)
         client.channel.close()
     }
 }

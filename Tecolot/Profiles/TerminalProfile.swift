@@ -284,6 +284,9 @@ public struct TerminalProfile: Identifiable, Codable, Equatable, Sendable {
     /// Answer DECRQCRA screen checksum requests. Programs can use these
     /// requests to read the text on the screen, so the default is false.
     public var screenChecksumReports: Bool
+    /// Advertise Sixel support in DA1 and TERM_FEATURES. Off by default because
+    /// some older commands default to Sixel even when Kitty graphics are available.
+    public var reportSixel: Bool
     /// Value for the TERM environment variable
     public var termName: String
     /// Value for TERM_PROGRAM when TERM is xterm-ghostty
@@ -330,6 +333,7 @@ public struct TerminalProfile: Identifiable, Codable, Equatable, Sendable {
         self.keyBindings = defaults.keyBindings
         self.linkOsc8 = defaults.linkOsc8
         self.screenChecksumReports = defaults.screenChecksumReports
+        self.reportSixel = defaults.reportSixel
         self.termName = defaults.termName
         self.termProgram = defaults.termProgram
         self.termVersion = defaults.termVersion
@@ -436,6 +440,7 @@ public struct TerminalProfile: Identifiable, Codable, Equatable, Sendable {
         hidePointerWhileTyping: Bool,
         linkOsc8: Bool,
         screenChecksumReports: Bool,
+        reportSixel: Bool,
         termName: String,
         termProgram: String,
         termVersion: String,
@@ -471,6 +476,7 @@ public struct TerminalProfile: Identifiable, Codable, Equatable, Sendable {
             hidePointerWhileTyping: true,
             linkOsc8: true,
             screenChecksumReports: false,
+            reportSixel: false,
             termName: "xterm-256color",
             termProgram: "ghostty",
             termVersion: "1.3.1",
@@ -490,7 +496,7 @@ public struct TerminalProfile: Identifiable, Codable, Equatable, Sendable {
         case columns, rows, scrollbackLines, titleOverride, titleComponents
         case shell, whenShellExits, askBeforeClosing, sessionPersistence
         case optionAsMetaKey, optionMetaSide, backspaceSendsControlH, hidePointerWhileTyping, keyBindings
-        case linkOsc8, screenChecksumReports, termName, termProgram, termVersion
+        case linkOsc8, screenChecksumReports, reportSixel, termName, termProgram, termVersion
         case environmentVariables, bellStyle, allowsNotifications
     }
 
@@ -569,6 +575,10 @@ public struct TerminalProfile: Identifiable, Codable, Equatable, Sendable {
             Bool.self,
             forKey: .screenChecksumReports
         ) ?? defaults.screenChecksumReports
+        self.reportSixel = try c.decodeIfPresent(
+            Bool.self,
+            forKey: .reportSixel
+        ) ?? defaults.reportSixel
         self.termName = try c.decodeIfPresent (String.self, forKey: .termName) ?? defaults.termName
         self.termProgram = try c.decodeIfPresent(String.self, forKey: .termProgram) ?? defaults.termProgram
         self.termVersion = try c.decodeIfPresent(String.self, forKey: .termVersion) ?? defaults.termVersion
@@ -617,6 +627,7 @@ public struct TerminalProfile: Identifiable, Codable, Equatable, Sendable {
         try c.encode (keyBindings, forKey: .keyBindings)
         try c.encode(linkOsc8, forKey: .linkOsc8)
         try c.encode(screenChecksumReports, forKey: .screenChecksumReports)
+        try c.encode(reportSixel, forKey: .reportSixel)
         try c.encode (termName, forKey: .termName)
         try c.encode(termProgram, forKey: .termProgram)
         try c.encode(termVersion, forKey: .termVersion)

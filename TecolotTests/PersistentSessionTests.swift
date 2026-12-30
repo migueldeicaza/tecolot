@@ -738,7 +738,8 @@ struct PersistentPaneTests {
         let slice = try #require(owner.snapshot.rows.lazy.compactMap(\.images.first).first)
         let scale = window.backingScaleFactor
         // 40 × 18 device pixels, shown at the display's density.
-        #expect(abs(CGFloat(slice.pixelWidth) - 40 / scale) <= 1)
+        #expect(slice.pixelWidth == 40)
+        #expect(abs(slice.size.width - 40 / scale) <= 1)
         #expect(slice.col == 0)
         // The Hebrew row is reordered: its first visual column is not column 0.
         let hebrewRow = try #require(screen(session).split(separator: "\n", omittingEmptySubsequences: false)

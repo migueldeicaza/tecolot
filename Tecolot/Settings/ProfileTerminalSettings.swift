@@ -25,6 +25,12 @@ extension ProfileSettingsPage {
                 }
                 .help("Answer screen checksum requests. Test tools such as vttest and esctest use them. A program can also use them to read text on the screen, including text from other programs. Keep this off unless you need it.")
                 .settingsAnchor(.terminalScreenChecksum)
+                Toggle(isOn: binding(\.reportSixel)) {
+                    Text(SettingID.terminalReportSixel.title)
+                    Text("Some older commands default to Sixel even when the more capable Kitty graphics protocol is available.")
+                }
+                .help("Advertise Sixel support in device attributes (DA1) and TERM_FEATURES. Keep this off so programs such as yazi and viu prefer Kitty or iTerm2 graphics with full alpha transparency. Programs that send Sixel directly still render.")
+                .settingsAnchor(.terminalReportSixel)
                 Toggle(SettingID.terminalLimitScrollback.title, isOn: Binding(
                     get: {
                         profile.scrollbackLines != nil

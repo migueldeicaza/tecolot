@@ -306,6 +306,7 @@ final class RemoteFrameSource: TerminalExternalFrameSource {
                     rows: placement.rows
                 ),
                 pixelOffsetX: placement.pixelOffsetX, pixelOffsetY: placement.pixelOffsetY,
+                pixelWidth: placement.pixelWidth, pixelHeight: placement.pixelHeight,
                 zIndex: placement.zIndex, isVirtual: placement.isVirtual, insertionOrder: placement.insertionOrder
             )
         }
@@ -313,7 +314,9 @@ final class RemoteFrameSource: TerminalExternalFrameSource {
         return KittyGraphicsRenderSnapshot(
             storageGeneration: kitty.generation &* 4099 &+ UInt64(images.count),
             imagesById: images,
-            placements: placements
+            placements: placements,
+            cellWidth: kitty.cellWidth,
+            cellHeight: kitty.cellHeight
         )
     }
 

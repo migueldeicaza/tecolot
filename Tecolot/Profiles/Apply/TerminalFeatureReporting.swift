@@ -19,11 +19,19 @@ enum TerminalFeatureReporting {
     /// - Sc7: cursor styles 0 through 6
     /// - U and Uw18: basic Unicode with Unicode 18 width data
     /// - Ts3: title stacks and title setting
-    /// - B, F, Gs, Sy, H, Sx, and P: bracketed paste, focus reporting,
-    ///   strikethrough, synchronized output, hyperlinks, Sixel, and progress
-    static let featureString = "T3CwLrMSc7UUw18Ts3BFGsSyHSxP"
+    /// - B, F, Gs, Sy, H, and P: bracketed paste, focus reporting,
+    ///   strikethrough, synchronized output, hyperlinks, and progress
+    static let featureString = "T3CwLrMSc7UUw18Ts3BFGsSyHP"
 
-    static func featureString(linkOsc8: Bool) -> String {
-        linkOsc8 ? featureString : featureString.replacingOccurrences(of: "H", with: "")
+    static func featureString(linkOsc8: Bool, reportSixel: Bool = false) -> String {
+        var result = linkOsc8 ? featureString : featureString.replacingOccurrences(of: "H", with: "")
+        if reportSixel {
+            if result.hasSuffix("P") {
+                result.insert(contentsOf: "Sx", at: result.index(before: result.endIndex))
+            } else {
+                result.append("Sx")
+            }
+        }
+        return result
     }
 }

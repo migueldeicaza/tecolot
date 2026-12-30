@@ -124,6 +124,8 @@ struct MessageTests {
                         rows: 12,
                         pixelOffsetX: 3,
                         pixelOffsetY: -1,
+                        pixelWidth: 640,
+                        pixelHeight: 470,
                         zIndex: -1_073_741_825,
                         isVirtual: false,
                         insertionOrder: 9
@@ -146,7 +148,9 @@ struct MessageTests {
                         isVirtual: true,
                         insertionOrder: 10
                     )
-                ]
+                ],
+                cellWidth: 16,
+                cellHeight: 34
             )
         ),
         FrameMessage(

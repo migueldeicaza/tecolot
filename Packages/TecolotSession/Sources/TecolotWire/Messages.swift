@@ -1134,6 +1134,7 @@ public struct FrameMessage: WireMessage, Hashable {
         static let bidi = Extensions(rawValue: 1 << 0)
         static let kitty = Extensions(rawValue: 1 << 1)
         static let progress = Extensions(rawValue: 1 << 2)
+        static let kittyPixelSizes = Extensions(rawValue: 1 << 3)
     }
 
     public init(
@@ -1250,6 +1251,24 @@ public struct FrameMessage: WireMessage, Hashable {
         if extensions.contains(.progress) {
             progress = try WireProgress(from: &reader)
         }
+        if extensions.contains(.kittyPixelSizes) {
+            let cellWidth = try reader.count(limit: 1 << 20)
+            let cellHeight = try reader.count(limit: 1 << 20)
+            let sizes: [(Int, Int)] = try reader.array(limit: 65_535) { reader throws(WireError) in
+                (try reader.count(limit: 1 << 20), try reader.count(limit: 1 << 20))
+            }
+            if var state = kitty {
+                state.cellWidth = cellWidth
+                state.cellHeight = cellHeight
+                if sizes.count == state.placements.count {
+                    for index in state.placements.indices {
+                        state.placements[index].pixelWidth = sizes[index].0
+                        state.placements[index].pixelHeight = sizes[index].1
+                    }
+                }
+                kitty = state
+            }
+        }
     }
 
     public func encode(to writer: inout WireWriter) {
@@ -1320,6 +1339,10 @@ public struct FrameMessage: WireMessage, Hashable {
         writer.array(changedRows) { writer, row in
             row.encode(to: &writer)
         }
+        let hasKittyPixelSizes = kitty.map { state in
+            state.cellWidth > 0 || state.cellHeight > 0 ||
+                state.placements.contains { $0.pixelWidth > 0 || $0.pixelHeight > 0 }
+        } ?? false
         var extensions: Extensions = []
         if maximumBidiParagraphRows != nil {
             extensions.insert(.bidi)
@@ -1329,6 +1352,9 @@ public struct FrameMessage: WireMessage, Hashable {
         }
         if progress != nil {
             extensions.insert(.progress)
+        }
+        if hasKittyPixelSizes {
+            extensions.insert(.kittyPixelSizes)
         }
         guard !extensions.isEmpty else {
             return
@@ -1342,6 +1368,14 @@ public struct FrameMessage: WireMessage, Hashable {
         }
         if let progress {
             progress.encode(to: &writer)
+        }
+        if hasKittyPixelSizes, let kitty {
+            writer.varint(max(0, kitty.cellWidth))
+            writer.varint(max(0, kitty.cellHeight))
+            writer.array(kitty.placements) { writer, placement in
+                writer.varint(max(0, placement.pixelWidth))
+                writer.varint(max(0, placement.pixelHeight))
+            }
         }
     }
 }
@@ -1417,6 +1451,8 @@ public struct WireKittyPlacement: Hashable, Sendable {
     public var rows: Int
     public var pixelOffsetX: Int
     public var pixelOffsetY: Int
+    public var pixelWidth: Int
+    public var pixelHeight: Int
     public var zIndex: Int32
     public var isVirtual: Bool
     public var insertionOrder: UInt64
@@ -1435,6 +1471,8 @@ public struct WireKittyPlacement: Hashable, Sendable {
         rows: Int,
         pixelOffsetX: Int,
         pixelOffsetY: Int,
+        pixelWidth: Int = 0,
+        pixelHeight: Int = 0,
         zIndex: Int32,
         isVirtual: Bool,
         insertionOrder: UInt64
@@ -1452,6 +1490,8 @@ public struct WireKittyPlacement: Hashable, Sendable {
         self.rows = rows
         self.pixelOffsetX = pixelOffsetX
         self.pixelOffsetY = pixelOffsetY
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
         self.zIndex = zIndex
         self.isVirtual = isVirtual
         self.insertionOrder = insertionOrder
@@ -1466,11 +1506,23 @@ public struct WireKittyState: Hashable, Sendable {
     public var images: [WireKittyImage]
     /// In drawing order (z-index, then insertion order).
     public var placements: [WireKittyPlacement]
+    /// Cell width in protocol pixels used to compute placement geometry, or 0 when unknown.
+    public var cellWidth: Int
+    /// Cell height in protocol pixels used to compute placement geometry, or 0 when unknown.
+    public var cellHeight: Int
 
-    public init(generation: UInt64, images: [WireKittyImage] = [], placements: [WireKittyPlacement] = []) {
+    public init(
+        generation: UInt64,
+        images: [WireKittyImage] = [],
+        placements: [WireKittyPlacement] = [],
+        cellWidth: Int = 0,
+        cellHeight: Int = 0
+    ) {
         self.generation = generation
         self.images = images
         self.placements = placements
+        self.cellWidth = cellWidth
+        self.cellHeight = cellHeight
     }
 
     init(from reader: inout WireReader) throws(WireError) {
@@ -1498,6 +1550,8 @@ public struct WireKittyState: Hashable, Sendable {
                 insertionOrder: try reader.varint()
             )
         }
+        cellWidth = 0
+        cellHeight = 0
     }
 
     func encode(to writer: inout WireWriter) {
