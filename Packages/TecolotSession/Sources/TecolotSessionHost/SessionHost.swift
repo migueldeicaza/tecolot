@@ -1066,19 +1066,16 @@ public final class SessionHost: @unchecked Sendable {
                 $0.scale = Double(scale) / 100
             }
         }
-        if changed {
+        if changed || cellSizeChanged {
             var window = makeWindowSize()
             process.updateWindowSize(&window)
             for client in attachedClients {
                 client.needsFrame = true
             }
             signal()
-            onGridChange?(columns, rows)
-        } else if cellSizeChanged {
-            for client in attachedClients {
-                client.needsFrame = true
+            if changed {
+                onGridChange?(columns, rows)
             }
-            signal()
         }
     }
 
