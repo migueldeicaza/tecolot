@@ -222,11 +222,12 @@ final class RemoteFrameSource: TerminalExternalFrameSource {
             return nil
         }
         let size = NSSize(width: CGFloat(slice.width) / displayScale, height: CGFloat(slice.height) / displayScale)
+        // The exact size, not whole points: an odd number of device pixels is
+        // half a point on Retina, and rounding it makes the renderer scale the image.
         let image = TerminalExternalImage(
             image: NSImage(cgImage: cropped, size: size),
             column: slice.column,
-            width: Int(size.width),
-            height: Int(size.height.rounded())
+            size: size
         )
         if slices.count > 2048 {
             slices.removeAll()
