@@ -47,7 +47,8 @@ public enum ProfileApplier {
         options.kittyClipboardPolicy = .all
         options.kittyGraphics = KittyGraphicsConfiguration(
             storageLimitBytesPerScreen: 320_000_000,
-            localMediaPolicy: [.regularFiles]
+            localMediaPolicy: .all,
+            trustedTemporaryDirectory: FileManager.default.temporaryDirectory
         )
         if let lines = profile.scrollbackLines {
             options.scrollback = lines

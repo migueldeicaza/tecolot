@@ -237,9 +237,12 @@ public final class SessionHost: @unchecked Sendable {
         options.featureReport = launch.featureReport
         options.enableRectangularAreaChecksum = launch.screenChecksumReports ?? false
         if let limit = launch.kittyGraphicsStorageLimit {
+            // Only the host that runs the shell can select its trusted directory.
+            let media = KittyGraphicsConfiguration.LocalMediaPolicy(rawValue: launch.kittyGraphicsLocalMedia ?? 0)
             options.kittyGraphics = KittyGraphicsConfiguration(
                 storageLimitBytesPerScreen: limit,
-                localMediaPolicy: .init(rawValue: launch.kittyGraphicsLocalMedia ?? 0)
+                localMediaPolicy: media,
+                trustedTemporaryDirectory: media.contains(.temporaryFiles) ? FileManager.default.temporaryDirectory : nil
             )
         }
         events.withLock {

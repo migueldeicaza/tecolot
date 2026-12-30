@@ -1,4 +1,5 @@
 import Foundation
+import SwiftTerm
 import Testing
 @testable import Tecolot
 
@@ -32,7 +33,7 @@ struct RemoteSessionLaunchTests {
         })
         #expect(launch.labels == ["profile": profile.name, "profileID": profile.id.uuidString, "destination": "user@host"])
         #expect(launch.kittyGraphicsStorageLimit != nil)
-        #expect(launch.kittyGraphicsLocalMedia != nil)
+        #expect(launch.kittyGraphicsLocalMedia == KittyGraphicsConfiguration.LocalMediaPolicy.regularFiles.rawValue)
     }
 
     @MainActor
