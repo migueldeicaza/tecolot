@@ -117,6 +117,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    /// Opens a terminal at each folder that another app, `open -a` or a drop
+    /// on the Dock icon hands over.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        folderServiceProvider.openWindows(at: urls)
+    }
+
     /// Adds the New Window items to the Dock menu.
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
@@ -661,6 +667,8 @@ struct TecolotApp: App {
         }
         .windowManagerRole(.associated)
         .defaultLaunchBehavior(.suppressed)
+        // SwiftUI otherwise shows this window for each folder the app opens.
+        .handlesExternalEvents(matching: [])
         .defaultSize(width: 820, height: 560)
         .windowResizability(.contentMinSize)
         .commands {
@@ -681,6 +689,7 @@ struct TecolotApp: App {
         }
         .windowManagerRole(.associated)
         .defaultLaunchBehavior(.suppressed)
+        .handlesExternalEvents(matching: [])
         .defaultSize(width: 860, height: 400)
     }
 }

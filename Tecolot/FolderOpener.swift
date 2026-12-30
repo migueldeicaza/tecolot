@@ -4,7 +4,9 @@
 //
 //  Opens terminals at folders handed over by Finder: the "New Tecolot
 //  Window Here" and "New Tecolot Tab Here" services (declared under
-//  NSServices in Info.plist) that Finder lists in its context menu.
+//  NSServices in Info.plist) that Finder lists in its context menu. Also
+//  the folders that other apps, the `open` command and drops on the Dock
+//  icon ask Tecolot to open (declared under CFBundleDocumentTypes).
 //
 
 import AppKit
@@ -14,11 +16,13 @@ enum FolderOpener {
     /// Opens each folder in a new window. Each window cascades from the
     /// window before it: Finder is the active app when a service runs, so
     /// there is no key window to cascade from, and the windows would
-    /// otherwise all open centered, one on top of the other.
-    static func openWindows(at directories: [String]) {
+    /// otherwise all open centered, one on top of the other. `activate`
+    /// is false when the caller decides if the app comes to the front.
+    static func openWindows(at directories: [String], activate: Bool = true) {
         var previous = WindowOpener.frontTerminalWindow()
         for directory in directories {
-            let spec = LaunchSpec(workingDirectory: directory)
+            var spec = LaunchSpec(workingDirectory: directory)
+            spec.activate = activate
             previous = WindowOpener.openWindow(spec: spec, cascadeFrom: previous) ?? previous
         }
     }
@@ -87,6 +91,20 @@ final class FolderServiceProvider: NSObject {
     /// request can arrive before the restoration: the folders must open
     /// after the restored windows, on top of them.
     private var pendingRequests: [() -> Void]? = []
+
+    /// Opens the folders that the app was asked to open, each in a new
+    /// window. This is not a service, but it can launch the app as one can.
+    /// Launch Services activates the app, unless the caller asks it not to
+    /// (`open -g`), so the windows must not activate it themselves.
+    func openWindows(at urls: [URL]) {
+        let directories = FolderOpener.directories(from: urls)
+        guard !directories.isEmpty else {
+            return
+        }
+        perform {
+            FolderOpener.openWindows(at: directories, activate: false)
+        }
+    }
 
     @objc func openWindowHere(
         _ pasteboard: NSPasteboard,
