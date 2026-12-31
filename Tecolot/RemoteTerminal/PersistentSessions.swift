@@ -225,7 +225,8 @@ extension PersistentSessions {
             reportSixel: profile.reportSixel,
             labels: ["profile": profile.name, "profileID": profile.id.uuidString, "destination": destination],
             kittyGraphicsStorageLimit: kitty.storageLimitBytesPerScreen,
-            kittyGraphicsLocalMedia: kitty.localMediaPolicy.rawValue,
+            // Keep the existing file policy for SSH sessions.
+            kittyGraphicsLocalMedia: kitty.localMediaPolicy.intersection(.regularFiles).rawValue,
             restoreRows: RestoreStore.restoredRowsLimit,
             enableProgramResume: ProgramResumePreferences.isEnabled(),
             allowRootProgramResume: ProgramResumePreferences.allowRoot(),

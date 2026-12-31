@@ -870,6 +870,16 @@ final class LaunchParametersTests {
         #expect(environment["LANG"] == "en_US.UTF-8")
     }
 
+    @Test func kittyTemporaryDirectoryDefaultsToTheHostDirectory() {
+        let profile = TerminalProfile(name: "Test")
+        let params = ProfileApplier.launchParameters(for: profile, processEnvironment: [:])
+        let directory = ProfileApplier.terminalOptions(for: profile).kittyGraphics.trustedTemporaryDirectory
+        #expect(environmentValues(params.environment)["TMPDIR"] == directory?.path.appending("/"))
+
+        let custom = ProfileApplier.launchParameters(for: profile, processEnvironment: ["TMPDIR": "/custom/"])
+        #expect(environmentValues(custom.environment)["TMPDIR"] == "/custom/")
+    }
+
     @Test func appliesProfileEnvironmentOverridesLast() {
         var profile = TerminalProfile(name: "Test")
         profile.environmentVariables = [
@@ -932,7 +942,8 @@ final class LaunchParametersTests {
         #expect (options.cursorStyle == .steadyBar)
         #expect (options.termName == "xterm-256color")
         #expect (options.kittyGraphics.storageLimitBytesPerScreen == 320_000_000)
-        #expect (options.kittyGraphics.localMediaPolicy == [.regularFiles])
+        #expect (options.kittyGraphics.localMediaPolicy == [.regularFiles, .temporaryFiles, .sharedMemory])
+        #expect (options.kittyGraphics.trustedTemporaryDirectory == FileManager.default.temporaryDirectory)
     }
 
     @Test func shellIntegrationDoesNotOverrideProfileCursor() {

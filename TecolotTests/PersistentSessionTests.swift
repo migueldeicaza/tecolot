@@ -450,6 +450,7 @@ struct PersistentSessionTests {
             $0.hasPrefix("TERMINFO=\(runtime.path)")
         })
         #expect(launch.labels["profile"] == "Persistent Test")
+        #expect(launch.kittyGraphicsLocalMedia == KittyGraphicsConfiguration.LocalMediaPolicy.all.rawValue)
     }
 }
 

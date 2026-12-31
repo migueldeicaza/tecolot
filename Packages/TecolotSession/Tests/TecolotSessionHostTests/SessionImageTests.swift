@@ -166,6 +166,28 @@ struct SessionImageTests {
         }
     #endif
 
+    @Test(arguments: [true, false])
+    func kittyTemporaryFileUsesHostDirectory(enabled: Bool) throws {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tty-graphics-protocol-\(UUID().uuidString)")
+        try Data([1, 2, 3]).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        let media: KittyGraphicsConfiguration.LocalMediaPolicy = enabled ? [.temporaryFiles, .sharedMemory] : []
+        let launch = SessionLaunch(
+            executable: "/bin/sh", environment: [], kittyGraphicsStorageLimit: 1024,
+            kittyGraphicsLocalMedia: media.rawValue
+        )
+        let host = SessionHost(id: UUID().uuidString, launch: launch)
+        let path = Data(file.path.utf8).base64EncodedString()
+        host.inject("\u{1b}_Ga=t,t=t,f=24,s=1,v=1,i=7,q=2;\(path)\u{1b}\\")
+        let pixels = host.terminal.terminalLock.withLock {
+            host.terminal.kittyGraphicsRenderSnapshot().imagesById[7]?.rgba
+        }
+        #expect(pixels == (enabled ? [1, 2, 3, 255] : nil))
+        #expect(FileManager.default.fileExists(atPath: file.path) == !enabled)
+    }
+
     @Test func kittyPlacementsAndImagesArriveInFrames() async throws {
         let host = makeHost(columns: 40, rows: 10)
         let client = try TestClient(host: host, size: Self.size)

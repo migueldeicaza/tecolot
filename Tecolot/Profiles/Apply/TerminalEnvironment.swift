@@ -112,6 +112,10 @@ public enum TerminalEnvironment {
             environment["LANG"] = "en_US.UTF-8"
         }
 
+        // Give local Kitty clients the same default directory as the terminal.
+        if environment["TMPDIR"] == nil {
+            environment["TMPDIR"] = FileManager.default.temporaryDirectory.path + "/"
+        }
         environment["TERM"] = termName
         if let resourceURL = Bundle.main.resourceURL {
             environment["TERMINFO"] = resourceURL
