@@ -157,8 +157,8 @@ public struct RemoteRowSnapshot: Sendable, Equatable {
         let savedAt = Date(timeIntervalSince1970: Double(bitPattern: try reader.u64()))
         let columns = try reader.count(limit: 65_535)
         let rows = try reader.count(limit: 65_535)
-        let firstLine = try reader.svarint()
-        let endLine = try reader.svarint()
+        let firstLine = try reader.signedLine()
+        let endLine = try reader.signedLine()
         guard columns > 0, rows > 0, firstLine >= 0, endLine >= firstLine else {
             throw WireError.invalidValue("row file geometry")
         }

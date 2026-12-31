@@ -157,6 +157,11 @@ public struct WireReader: Sendable {
     /// The largest length prefix that a single field may declare.
     public static let defaultMaximumLength = 64 * 1024 * 1024
 
+    /// The largest line number that a message may carry. The helper counts
+    /// lines up from 0, so no session gets near it, and sums of line numbers
+    /// and row counts below it cannot overflow `Int64`.
+    public static let maximumLine: UInt64 = 1 << 48
+
     public init(_ bytes: [UInt8]) {
         self.bytes = bytes
         offset = 0
@@ -276,6 +281,25 @@ public struct WireReader: Sendable {
     public mutating func svarint() throws(WireError) -> Int64 {
         let raw = try varint()
         return Int64(bitPattern: (raw >> 1) ^ (0 &- (raw & 1)))
+    }
+
+    /// Reads a line number, no larger than `maximumLine`.
+    public mutating func line() throws(WireError) -> UInt64 {
+        let value = try varint()
+        guard value <= Self.maximumLine else {
+            throw .invalidValue("line number")
+        }
+        return value
+    }
+
+    /// Reads a line number that can be negative: an image can start above the
+    /// first line. Its magnitude is no larger than `maximumLine`.
+    public mutating func signedLine() throws(WireError) -> Int64 {
+        let value = try svarint()
+        guard value.magnitude <= Self.maximumLine else {
+            throw .invalidValue("line number")
+        }
+        return value
     }
 
     /// Reads a length prefix and returns the range of the bytes it covers.
