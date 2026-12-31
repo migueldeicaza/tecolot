@@ -167,6 +167,7 @@ public enum ProfileApplier {
             case .steadyBar:
                 cursorStyleParameter = 6
             }
+            view.setDefaultCursorStyle(profile.cursorStyle)
             view.feed(text: "\u{1b}[\(cursorStyleParameter) q")
             view.changeScrollback (profile.scrollbackLines)
         }

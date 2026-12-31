@@ -975,6 +975,90 @@ struct RemoteSessionTests {
             session.state.mouseReporting && !session.state.mouseShiftCapture
         }
     }
+
+    @Test func badImageRowReportsErrorAcksFrameAndKeepsSessionConnected() async throws {
+        let (helper, received, session) = try fakeHelper { _, _ in }
+        defer {
+            session.close()
+            helper.close()
+        }
+        let log = EventLog()
+        session.onEvent = {
+            log.add($0)
+        }
+        try await eventually("attached") {
+            session.state.connected
+        }
+
+        func encodeRow(_ text: String, images: [WireRowImage] = []) -> [UInt8] {
+            var encoder = RowEncoder()
+            encoder.begin(WireRowHeader(columns: 40, images: images))
+            for byte in text.utf8 {
+                encoder.append(.ascii(byte), style: .plain)
+            }
+            return encoder.finish()
+        }
+
+        let badRow = WireRowRecord(
+            line: 0,
+            version: 1,
+            payload: encodeRow(
+                "bad",
+                images: [WireRowImage(imageID: 1, column: 0, width: 10, height: 10, sourceY: .nan, sourceHeight: 10)]
+            )
+        )
+        helper.send(FrameMessage(
+            sequence: 1,
+            snapshotSequence: 1,
+            buffer: .normal,
+            epoch: 1,
+            firstLine: 0,
+            endLine: 10,
+            viewTop: 0,
+            columns: 40,
+            rows: 10,
+            cursor: WireCursor(line: 0, column: 0, visible: true, blink: false, style: 0),
+            changedRows: [badRow]
+        ))
+
+        try await eventually("bad frame error") {
+            log.events.withLock { events in
+                events.contains { event in
+                    if case .error(let message) = event {
+                        return message.failedKind == .frame
+                    }
+                    return false
+                }
+            }
+        }
+        try await eventually("bad frame acknowledged") {
+            received.all.contains { envelope in
+                envelope.kind == .frameAck
+                    && (try? envelope.decode(FrameAckMessage.self).sequence) == 1
+            }
+        }
+        #expect(session.state.connected)
+
+        let goodRow = WireRowRecord(line: 0, version: 2, payload: encodeRow("still alive"))
+        helper.send(FrameMessage(
+            sequence: 2,
+            snapshotSequence: 2,
+            buffer: .normal,
+            epoch: 1,
+            firstLine: 0,
+            endLine: 10,
+            viewTop: 0,
+            columns: 40,
+            rows: 10,
+            cursor: WireCursor(line: 0, column: 0, visible: true, blink: false, style: 0),
+            changedRows: [goodRow]
+        ))
+
+        try await eventually("subsequent valid frame applied") {
+            screen(session).first == "still alive"
+        }
+        #expect(session.state.connected)
+    }
 }
 
 struct ProgramStatusClientTests {

@@ -572,6 +572,38 @@ struct ProgramActivityIntegrationTests {
         #expect(controller.programStatus.records.first?.state == .error)
     }
 
+    @Test func firstResetWithHiddenCursorClearsFallbackProgress() async throws {
+        let controller = TerminalSessionController(startsProcess: false)
+        let view = try #require(controller.makeTerminalView() as? AppTerminalView)
+        defer { controller.terminate() }
+        view.feed(text: "\u{1b}[?25l\u{1b}]9;4;1;40\u{7}")
+        try await wait {
+            controller.programStatus.records.first?.progress == 40
+        }
+        view.feed(text: "\u{1b}c")
+        try await wait {
+            controller.programStatus.records.isEmpty
+        }
+    }
+
+    @Test func firstResetWithHiddenCursorClearsOsc7501AndReenablesFallback() async throws {
+        let controller = TerminalSessionController(startsProcess: false)
+        let view = try #require(controller.makeTerminalView() as? AppTerminalView)
+        defer { controller.terminate() }
+        view.feed(text: "\u{1b}[?25l\u{1b}]7501;state=working\u{7}")
+        try await wait {
+            controller.programStatus.uses7501 && controller.programStatus.records.first?.state == .working
+        }
+        view.feed(text: "\u{1b}c")
+        try await wait {
+            controller.programStatus.records.isEmpty && !controller.programStatus.uses7501
+        }
+        view.feed(text: "\u{1b}]9;4;1;60\u{7}")
+        try await wait {
+            controller.programStatus.records.first?.progress == 60
+        }
+    }
+
     @Test func tabLimitSourceMuteAndGlobalOptOut() throws {
         let domain = "program-activity-notifications-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: domain))

@@ -758,6 +758,33 @@ struct PersistentPaneTests {
         workspace.terminateAll()
     }
 
+    @Test func slicePreservesFractionalPointWidthAtRetinaScale() throws {
+        let session = RemoteSession(socket: -1, clientName: "test", build: "test")
+        defer { session.close() }
+        let source = RemoteFrameSource(session: session)
+        source.displayScale = 2
+
+        let image = RemoteImage(
+            id: 1,
+            width: 41,
+            height: 18,
+            rgba: [UInt8](repeating: 255, count: 41 * 18 * 4)
+        )
+        let wireSlice = WireRowImage(
+            imageID: 1,
+            column: 0,
+            width: 41,
+            height: 18,
+            sourceY: 0,
+            sourceHeight: 18
+        )
+        var missing: [UInt64] = []
+        let external = try #require(source.slice(wireSlice, lookup: { $0 == 1 ? image : nil }, missing: &missing))
+        #expect(missing.isEmpty)
+        #expect(external.size.width == 20.5)
+        #expect(external.size.height == 9.0)
+    }
+
     @Test func progressAndNotificationsReachPersistentPanes() async throws {
         setenv("TECOLOT_RUNTIME_DIR", "/tmp/tecolot-tests-\(getpid())", 1)
         // The notifier is shared. Hold its defaults so that a parallel test

@@ -168,4 +168,42 @@ struct RowCodecTests {
         // Bad color tag.
         #expect(throws: (any Error).self) { try RowDecoder.decodeCells([0, 5, 0x01, 0, 9]) }
     }
+
+    @Test func invalidRowImageDimensionsThrow() {
+        func encodeRow(image: WireRowImage) -> [UInt8] {
+            var encoder = RowEncoder()
+            encoder.begin(WireRowHeader(columns: 10, images: [image]))
+            return encoder.finish()
+        }
+
+        let badValues: [Float] = [.nan, .infinity, -.infinity, -1, 1e30, Float(1 << 20) + 1]
+        for value in badValues {
+            let cases = [
+                WireRowImage(imageID: 1, column: 0, width: value, height: 10, sourceY: 0, sourceHeight: 10),
+                WireRowImage(imageID: 1, column: 0, width: 10, height: value, sourceY: 0, sourceHeight: 10),
+                WireRowImage(imageID: 1, column: 0, width: 10, height: 10, sourceY: value, sourceHeight: 10),
+                WireRowImage(imageID: 1, column: 0, width: 10, height: 10, sourceY: 0, sourceHeight: value),
+            ]
+            for image in cases {
+                let payload = encodeRow(image: image)
+                #expect(throws: WireError.invalidValue("row image")) {
+                    try RowDecoder.decodeCells(payload)
+                }
+            }
+        }
+    }
+
+    @Test func boundaryRowImageDimensionsDecode() throws {
+        let limit = Float(1 << 20)
+        let validImages = [
+            WireRowImage(imageID: 1, column: 0, width: 0, height: 0, sourceY: 0, sourceHeight: 0),
+            WireRowImage(imageID: 2, column: 1, width: 20.5, height: 9.25, sourceY: 0.75, sourceHeight: 18.5),
+            WireRowImage(imageID: 3, column: 2, width: limit, height: limit, sourceY: limit, sourceHeight: limit),
+        ]
+        let cells = Array(repeating: WireCell(.null), count: 10)
+        let header = WireRowHeader(columns: 10, images: validImages)
+        let (decodedHeader, decoded, _) = try roundTrip(cells, header: header)
+        #expect(decoded == cells)
+        #expect(decodedHeader == header)
+    }
 }

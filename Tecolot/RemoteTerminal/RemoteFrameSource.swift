@@ -204,7 +204,7 @@ final class RemoteFrameSource: TerminalExternalFrameSource {
 
     /// The image of one row slice, cropped from the full image and sized in
     /// points. The same object comes back while the slice does not change.
-    private func slice(
+    func slice(
         _ slice: WireRowImage,
         lookup: (UInt64) -> RemoteImage?,
         missing: inout [UInt64]

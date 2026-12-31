@@ -454,6 +454,12 @@ public struct RowEncoder: Sendable {
 
 /// Decodes row payloads.
 public enum RowDecoder {
+    private static let maximumImageDimension: Float = Float(1 << 20)
+
+    private static func isValidImageDimension(_ value: Float) -> Bool {
+        value.isFinite && value >= 0 && value <= maximumImageDimension
+    }
+
     /// Decodes the header and calls `body` once per cell, in column order,
     /// for every column of the row (missing trailing cells are plain nulls).
     public static func decode(
@@ -497,6 +503,14 @@ public enum RowDecoder {
                 let height = Float(bitPattern: try reader.u32())
                 let sourceY = Float(bitPattern: try reader.u32())
                 let sourceHeight = Float(bitPattern: try reader.u32())
+                guard
+                    Self.isValidImageDimension(width),
+                    Self.isValidImageDimension(height),
+                    Self.isValidImageDimension(sourceY),
+                    Self.isValidImageDimension(sourceHeight)
+                else {
+                    throw WireError.invalidValue("row image")
+                }
                 header.images.append(WireRowImage(
                     imageID: imageID,
                     column: column,
