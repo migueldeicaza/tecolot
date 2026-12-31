@@ -126,6 +126,11 @@ final class AppTerminalView: LocalProcessTerminalView, TerminalContextMenuAction
         super.showCursor(source: source)
     }
 
+    nonisolated override func hideCursor(source: Terminal) {
+        programStatusTracker.initializeBuffer(source)
+        super.hideCursor(source: source)
+    }
+
     nonisolated override func cursorStyleChanged(source: Terminal, newStyle: CursorStyle) {
         programStatusTracker.initializeBuffer(source)
         super.cursorStyleChanged(source: source, newStyle: newStyle)
