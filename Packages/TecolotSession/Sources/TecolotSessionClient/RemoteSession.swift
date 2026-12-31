@@ -160,6 +160,8 @@ public final class RemoteSession: @unchecked Sendable {
     private var imageRequests: [UInt64: UInt64] = [:]
     private var partialImages: [UInt64: PartialImage] = [:]
     private var closed = false
+    /// Frames in a row that could not be read.
+    private var damagedFrames = 0
     private var capabilitiesKnown = false
     private var requestedFramesEnabled: Bool?
     private var requestedInfoMode = InfoReportMode.live
@@ -170,6 +172,10 @@ public final class RemoteSession: @unchecked Sendable {
     public var prefetchScreens = 2
     static let fetchChunk: Int64 = 128
     static let maximumFetchesInFlight = 4
+    /// The session closes at this number of damaged frames in a row. The
+    /// helper can have two frames on the way, so the third one shows that
+    /// the repaint is damaged too.
+    static let maximumDamagedFrames = 3
 
     struct Inner {
         var state = RemoteSessionState()
@@ -661,6 +667,7 @@ public final class RemoteSession: @unchecked Sendable {
                 applyInfoPolicy()
             case .frame:
                 try apply(envelope.decode(FrameMessage.self))
+                damagedFrames = 0
             case .rows:
                 try apply(envelope.decode(RowsMessage.self), request: envelope.requestID)
             case .defineLinks:
@@ -734,52 +741,91 @@ public final class RemoteSession: @unchecked Sendable {
             case .error:
                 let error = try envelope.decode(ErrorMessage.self)
                 if let request = envelope.requestID {
-                    textRequests.removeValue(forKey: request)?(nil)
                     // Say why, so that Find does not just report no match.
-                    let problem =
-                        error.code == .unsupported
-                            ? "Needs a newer session helper" : error.message
-                    searchRequests.removeValue(forKey: request)?(SearchResultMessage(found: false, problem: problem))
-                    promptRequests.removeValue(forKey: request)?(nil)
-                    resumeInfoRequests.removeValue(forKey: request)?(nil)
-                    pasteRequests[request] = nil
-                    // Free the slot of a failed row fetch. The next prefetch
-                    // asks for the chunk again.
-                    pendingFetches = pendingFetches.filter {
-                        $0.value != request
-                    }
-                    if let image = imageRequests.removeValue(forKey: request) {
-                        partialImages[image] = nil
-                        inner.withLock {
-                            $0.images.markUnavailable(image)
-                        }
-                    }
+                    failRequest(
+                        request,
+                        problem: error.code == .unsupported ? "Needs a newer session helper" : error.message
+                    )
                 }
                 onEvent?(.error(error))
             default:
                 break
             }
         } catch {
+            if let request = envelope.requestID {
+                failRequest(request, problem: "The session helper sent an unreadable answer")
+            }
             onEvent?(.error(ErrorMessage(code: .badRequest, failedKind: envelope.kind, message: "\(error)")))
+            if envelope.kind == .frame {
+                recoverFromDamagedFrame(envelope)
+            }
         }
+    }
+
+    /// Completes a request that gets no usable answer, and frees what it holds.
+    private func failRequest(_ request: UInt64, problem: String) {
+        textRequests.removeValue(forKey: request)?(nil)
+        searchRequests.removeValue(forKey: request)?(SearchResultMessage(found: false, problem: problem))
+        promptRequests.removeValue(forKey: request)?(nil)
+        resumeInfoRequests.removeValue(forKey: request)?(nil)
+        pasteRequests[request] = nil
+        // Free the slot of a failed row fetch. The next prefetch asks for the
+        // chunk again.
+        pendingFetches = pendingFetches.filter {
+            $0.value != request
+        }
+        if let image = imageRequests.removeValue(forKey: request) {
+            partialImages[image] = nil
+            inner.withLock {
+                $0.images.markUnavailable(image)
+            }
+        }
+    }
+
+    /// Asks for a full repaint. The helper sends only changes, and it believes
+    /// that the client has the damaged frame. A new attach makes it forget
+    /// what it sent, and gives it all its credits. When the repaint is damaged
+    /// too, the session closes, and the pane offers to connect again.
+    private func recoverFromDamagedFrame(_ envelope: Envelope) {
+        damagedFrames += 1
+        guard damagedFrames < Self.maximumDamagedFrames else {
+            channel.close()
+            return
+        }
+        if
+            var attach = framePolicy.withLock({
+                $0
+            }) {
+            // A capable helper gets its rate from `SetFrameRate`, which does
+            // not change the policy. Do not start suspended frames again.
+            if requestedFramesEnabled == false, state.helperCapabilities.contains([.statusOnly, .metadata]) {
+                attach.maximumFramesPerSecond = 0
+            }
+            channel.send(attach)
+            // An attach follows the live screen: restore the scroll position.
+            let viewport = inner.withLock { inner -> SetViewportMessage? in
+                let state = inner.state
+                guard !state.follow, !inner.preloaded, state.buffer == .normal else {
+                    return nil
+                }
+                return SetViewportMessage(buffer: .normal, follow: false, top: UInt64(max(0, state.displayTop)))
+            }
+            if let viewport {
+                channel.send(viewport)
+            }
+        }
+        // The sequence comes before the fields that can be damaged.
+        var payload = envelope.payload
+        if let sequence = try? payload.varint() {
+            channel.send(FrameAckMessage(sequence: sequence))
+        }
+        channel.flushPending()
     }
 
     private func apply(_ frame: FrameMessage) throws {
         var change: RemoteSessionChange = []
         var events: [RemoteSessionEvent] = []
         var neededImages: [UInt64] = []
-        // The helper holds the next frame until the ack returns its credit:
-        // send the ack also when the frame does not decode.
-        var acknowledged = false
-        func acknowledge() {
-            guard !acknowledged else {
-                return
-            }
-            acknowledged = true
-            channel.send(FrameAckMessage(sequence: frame.sequence))
-            channel.flushPending()
-        }
-        defer { acknowledge() }
         try inner.withLock { inner in
             if inner.preloaded {
                 // The first frame of the helper replaces the preloaded rows.
@@ -869,7 +915,10 @@ public final class RemoteSession: @unchecked Sendable {
             let margin = Int64(state.rows * (prefetchScreens + 1))
             inner.cache.evict(keeping: top - margin..<top + Int64(state.rows) + margin)
         }
-        acknowledge()
+        // The helper holds the next frame until the ack returns its credit.
+        // `recoverFromDamagedFrame` sends the ack of a frame that fails.
+        channel.send(FrameAckMessage(sequence: frame.sequence))
+        channel.flushPending()
         if !neededImages.isEmpty {
             requestImagesOnQueue(neededImages)
         }
@@ -887,32 +936,24 @@ public final class RemoteSession: @unchecked Sendable {
     private func apply(_ rows: RowsMessage, request: UInt64?) throws {
         var changed = false
         var neededImages: [UInt64] = []
-        let finishFetch = {
-            if rows.final, let request {
-                self.pendingFetches = self.pendingFetches.filter {
-                    $0.value != request
-                }
+        // When the rows do not decode, `handle` frees the fetch slot.
+        try inner.withLock { inner in
+            guard rows.buffer == inner.cache.buffer else {
+                return
+            }
+            let first = inner.state.firstLine
+            let records = rows.records.filter {
+                Int64(clamping: $0.line) >= first
+            }
+            let lines = try inner.cache.store(records)
+            changed = !lines.isEmpty
+            neededImages = Self.imageIDs(in: inner, lines: lines)
+        }
+        if rows.final, let request {
+            pendingFetches = pendingFetches.filter {
+                $0.value != request
             }
         }
-        do {
-            try inner.withLock { inner in
-                guard rows.buffer == inner.cache.buffer else {
-                    return
-                }
-                let first = inner.state.firstLine
-                let records = rows.records.filter {
-                    Int64(clamping: $0.line) >= first
-                }
-                let lines = try inner.cache.store(records)
-                changed = !lines.isEmpty
-                neededImages = Self.imageIDs(in: inner, lines: lines)
-            }
-        } catch {
-            // Free the fetch slot also when the rows do not decode.
-            finishFetch()
-            throw error
-        }
-        finishFetch()
         if !neededImages.isEmpty {
             requestImagesOnQueue(neededImages)
         }

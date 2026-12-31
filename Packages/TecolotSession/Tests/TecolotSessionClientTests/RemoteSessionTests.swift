@@ -129,6 +129,98 @@ func fakeHelper(_ handle: @escaping @Sendable (Envelope, MessageChannel) -> Void
     return (helper, received, session)
 }
 
+/// Passes the messages between a real helper and a session, and damages the
+/// line numbers of as many frames as `damage` asks for.
+final class FrameDamager: Sendable {
+    let session: RemoteSession
+    private let helperChannel: MessageChannel
+    private let clientChannel: MessageChannel
+    private let state = Mutex<(remaining: Int, attaches: Int, viewTop: UInt64)>((0, 0, 0))
+
+    init(hostSocket: Int32, proxySocket: Int32, clientSocket: Int32) {
+        let queue = DispatchQueue(label: "test.frame-damager")
+        helperChannel = MessageChannel(readFD: hostSocket, writeFD: hostSocket, queue: queue)
+        clientChannel = MessageChannel(readFD: proxySocket, writeFD: proxySocket, queue: queue)
+        session = RemoteSession(socket: clientSocket, clientName: "test", build: "test")
+        helperChannel.onMessage = { [weak self] envelope in
+            self?.fromHelper(envelope)
+        }
+        clientChannel.onMessage = { [weak self] envelope in
+            guard let self else {
+                return
+            }
+            if envelope.kind == .attach {
+                state.withLock {
+                    $0.attaches += 1
+                }
+            }
+            helperChannel.sendEncoded(Self.encode(envelope))
+        }
+        clientChannel.onClose = { [helperChannel] _ in
+            helperChannel.close()
+        }
+        helperChannel.start()
+        clientChannel.start()
+        session.start(size: WireGridSize(columns: 40, rows: 10), focused: true)
+    }
+
+    var attachCount: Int {
+        state.withLock {
+            $0.attaches
+        }
+    }
+    var lastViewTop: UInt64 {
+        state.withLock {
+            $0.viewTop
+        }
+    }
+    func damage(_ count: Int) {
+        state.withLock {
+            $0.remaining = count
+        }
+    }
+    func close() {
+        session.close()
+        clientChannel.close()
+        helperChannel.close()
+    }
+
+    private func fromHelper(_ envelope: Envelope) {
+        if envelope.kind == .frame, var frame = try? envelope.decode(FrameMessage.self) {
+            let damaged = state.withLock { state in
+                state.viewTop = frame.viewTop
+                guard state.remaining > 0 else {
+                    return false
+                }
+                state.remaining -= 1
+                return true
+            }
+            if damaged {
+                frame.firstLine = .max
+                clientChannel.send(frame)
+                return
+            }
+        }
+        clientChannel.sendEncoded(Self.encode(envelope))
+    }
+
+    /// Encodes the envelope again without a change.
+    private static func encode(_ envelope: Envelope) -> [UInt8] {
+        let payload = envelope.payload
+        var body = WireWriter()
+        body.varint(UInt64(envelope.kind.rawValue))
+        body.u8(envelope.flags.rawValue)
+        if let request = envelope.requestID {
+            body.varint(request)
+        }
+        body.raw(payload.bytes[payload.offset ..< payload.end])
+        var writer = WireWriter()
+        writer.u32(UInt32(body.bytes.count))
+        writer.raw(body.bytes)
+        return writer.bytes
+    }
+}
+
 struct RemoteSessionTests {
     @Test func settersQueuedAfterStartUpdateLegacyReattach() async throws {
         var fds: [Int32] = [0, 0]
@@ -979,8 +1071,8 @@ struct RemoteSessionTests {
     /// Such a frame made the line arithmetic of the client overflow, which
     /// stopped the app.
     @Test(arguments: [(UInt64.max, UInt64.max), (UInt64(0), UInt64.max)])
-    func frameWithHugeLineNumbersReportsErrorAndKeepsSessionConnected(first: UInt64, end: UInt64) async throws {
-        let (helper, _, session) = try fakeHelper { _, _ in }
+    func frameWithHugeLineNumbersReportsErrorAcksFrameAndKeepsSessionConnected(first: UInt64, end: UInt64) async throws {
+        let (helper, received, session) = try fakeHelper { _, _ in }
         defer {
             session.close()
             helper.close()
@@ -1010,6 +1102,12 @@ struct RemoteSessionTests {
                 }
             }
         }
+        try await eventually("bad frame acknowledged") {
+            received.all.contains { envelope in
+                envelope.kind == .frameAck
+                    && (try? envelope.decode(FrameAckMessage.self).sequence) == 1
+            }
+        }
         #expect(session.state.connected)
         #expect(session.state.endLine == 0)
 
@@ -1017,6 +1115,233 @@ struct RemoteSessionTests {
         try await eventually("subsequent valid frame applied") {
             session.state.endLine == 10
         }
+    }
+
+    /// Connects a session to `host` through a proxy that can damage the
+    /// frames of the helper.
+    private func connectDamaged(_ host: SessionHost) throws -> FrameDamager {
+        var hostSide: [Int32] = [0, 0]
+        var clientSide: [Int32] = [0, 0]
+        guard
+            socketpair(AF_UNIX, SOCK_STREAM, 0, &hostSide) == 0,
+            socketpair(AF_UNIX, SOCK_STREAM, 0, &clientSide) == 0 else {
+            throw POSIXError(.EIO)
+        }
+        host.accept(socket: hostSide[1])
+        return FrameDamager(hostSocket: hostSide[0], proxySocket: clientSide[1], clientSocket: clientSide[0])
+    }
+
+    /// The helper has two credits, and it does not send a row again that it
+    /// believes the client has. Lost frames must not freeze the session or
+    /// leave old rows on the screen.
+    @Test(arguments: [1, 2])
+    func damagedFramesAreRepaired(count: Int) async throws {
+        let host = makeHost()
+        let proxy = try connectDamaged(host)
+        let session = proxy.session
+        defer { proxy.close() }
+        host.inject("one\r\n")
+        try await eventually("first row") {
+            screen(session).first == "one"
+        }
+        proxy.damage(count)
+        host.inject("two\r\n")
+        // No more output: only a repaint can bring the lost row.
+        try await eventually("lost row") {
+            Array(screen(session).prefix(2)) == ["one", "two"]
+        }
+        host.inject("three\r\n")
+        try await eventually("next row") {
+            Array(screen(session).prefix(3)) == ["one", "two", "three"]
+        }
+        #expect(session.state.connected)
+    }
+
+    @Test func damagedFrameKeepsTheScrollPosition() async throws {
+        let host = makeHost()
+        let proxy = try connectDamaged(host)
+        let session = proxy.session
+        defer { proxy.close() }
+        host.inject((0 ..< 100).map {
+            "row \($0)\r\n"
+        }.joined())
+        try await eventually("output") {
+            session.state.endLine >= 100
+        }
+        #expect(session.scroll(toTop: 20) == 20)
+        try await eventually("scrolled") {
+            screen(session).first == "row 20"
+        }
+        let attaches = proxy.attachCount
+        proxy.damage(1)
+        host.inject("more\r\n")
+        try await eventually("attached again") {
+            proxy.attachCount > attaches
+        }
+        host.inject("again\r\n")
+        try await eventually("frame after the repair") {
+            session.state.endLine >= 102
+        }
+        #expect(session.state.displayTop == 20)
+        #expect(screen(session).first == "row 20")
+        try await eventually("helper viewport") {
+            proxy.lastViewTop == 20
+        }
+    }
+
+    @Test func damagedFrameDoesNotStartSuspendedFrames() async throws {
+        let (helper, received, session) = try fakeHelper { envelope, helper in
+            if envelope.kind == .hello {
+                helper.send(HelloReplyMessage(
+                    version: SessionProtocol.version, build: "fake",
+                    capabilities: [.statusOnly, .metadata], sessionID: "fake"
+                ))
+            }
+        }
+        defer {
+            session.close()
+            helper.close()
+        }
+        try await eventually("capabilities") {
+            session.state.helperCapabilities.contains(.statusOnly)
+        }
+        session.setFramesEnabled(false)
+        try await eventually("frames suspended") {
+            received.all.contains {
+                $0.kind == .setFrameRate && (try? $0.decode(SetFrameRateMessage.self).maximumFramesPerSecond) == 0
+            }
+        }
+        helper.send(FrameMessage(
+            sequence: 1, snapshotSequence: 1, buffer: .normal, epoch: 1,
+            firstLine: .max, endLine: .max, viewTop: 0, columns: 40, rows: 10,
+            cursor: WireCursor(line: 0, column: 0, visible: true, blink: false, style: 0)
+        ))
+        func attaches() -> [AttachMessage] {
+            received.all.filter {
+                $0.kind == .attach
+            }.compactMap {
+                try? $0.decode(AttachMessage.self)
+            }
+        }
+        try await eventually("attached again") {
+            attaches().count == 2
+        }
+        #expect(attaches().map(\.maximumFramesPerSecond) == [120, 0])
+    }
+
+    @Test func framesThatStayDamagedCloseTheSession() async throws {
+        let host = makeHost()
+        let proxy = try connectDamaged(host)
+        let session = proxy.session
+        defer { proxy.close() }
+        let log = EventLog()
+        session.onEvent = {
+            log.add($0)
+        }
+        host.inject("one\r\n")
+        try await eventually("first row") {
+            screen(session).first == "one"
+        }
+        proxy.damage(.max)
+        host.inject("two\r\n")
+        try await eventually("closed") {
+            log.events.withLock { events in
+                events.contains {
+                    if case .closed = $0 {
+                        return true
+                    }
+                    return false
+                }
+            }
+        }
+        #expect(!session.state.connected)
+    }
+
+    @Test func unreadableRowRepliesFreeTheirFetchSlots() async throws {
+        let (helper, received, session) = try fakeHelper { envelope, helper in
+            if envelope.kind == .fetchRows {
+                helper.send(RowsMessage(
+                    snapshotSequence: 1, buffer: .normal, epoch: 1, final: true,
+                    records: [WireRowRecord(line: .max, payload: [])]
+                ), requestID: envelope.requestID)
+            }
+        }
+        defer {
+            session.close()
+            helper.close()
+        }
+        func fetches() -> Int {
+            received.all.count {
+                $0.kind == .fetchRows
+            }
+        }
+        try await eventually("attached") {
+            session.state.connected
+        }
+        helper.send(FrameMessage(
+            sequence: 1, snapshotSequence: 1, buffer: .normal, epoch: 1,
+            firstLine: 0, endLine: 5000, viewTop: 4990, columns: 40, rows: 10,
+            cursor: WireCursor(line: 4990, column: 0, visible: true, blink: false, style: 0)
+        ))
+        try await eventually("first fetches") {
+            fetches() > 0
+        }
+        // More places than fetch slots.
+        for top in stride(from: Int64(0), through: 4000, by: 1000) {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            let before = fetches()
+            _ = session.scroll(toTop: top)
+            try await eventually("fetch at \(top)") {
+                fetches() > before
+            }
+        }
+    }
+
+    @Test func unreadableSearchAndPromptRepliesComplete() async throws {
+        let (helper, _, session) = try fakeHelper { envelope, helper in
+            if envelope.kind == .search {
+                helper.send(SearchResultMessage(found: true, line: .max), requestID: envelope.requestID)
+            } else if envelope.kind == .findPrompt {
+                helper.send(PromptResultMessage(found: true, line: .max), requestID: envelope.requestID)
+            }
+        }
+        defer {
+            session.close()
+            helper.close()
+        }
+        try await eventually("attached") {
+            session.state.connected
+        }
+        let search = Mutex<SearchResultMessage??>(nil)
+        let prompt = Mutex<Int64??>(nil)
+        session.search("x", options: [], from: (0, 0)) { result in
+            search.withLock {
+                $0 = .some(result)
+            }
+        }
+        session.findPrompt(from: 0, upward: true) { line in
+            prompt.withLock {
+                $0 = .some(line)
+            }
+        }
+        try await eventually("search completed") {
+            search.withLock {
+                $0 != nil
+            }
+        }
+        try await eventually("prompt completed") {
+            prompt.withLock {
+                $0 != nil
+            }
+        }
+        let result = try #require(search.withLock {
+            $0 ?? nil
+        })
+        #expect(!result.found && !result.problem.isEmpty)
+        #expect(prompt.withLock {
+            $0 ?? nil
+        } == nil)
+        #expect(session.state.connected)
     }
 
     @Test func badImageRowReportsErrorAcksFrameAndKeepsSessionConnected() async throws {
