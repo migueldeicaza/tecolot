@@ -1452,3 +1452,29 @@ struct FallbackFontsProfileTests {
         _ = summary
     }
 }
+
+@Suite("Cursor style profile setting")
+@MainActor
+struct CursorStyleProfileTests {
+    @Test func profileCursorStyleSurvivesResetOnOpenTerminal() {
+        let view = TerminalView(frame: .zero, options: TerminalOptions(cursorStyle: .blinkBlock))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let themes = ThemeStore(directory: directory)
+        var profile = TerminalProfile(name: "Test")
+        profile.cursorStyle = .steadyBar
+
+        ProfileApplier.apply(profile: profile, themeStore: themes, isDark: true, to: view)
+        #expect(view.terminalStateSnapshot().cursorStyle == .steadyBar)
+
+        // RIS must keep the applied profile cursor style instead of reverting to the creation default.
+        view.feed(text: "\u{1b}c")
+        #expect(view.terminalStateSnapshot().cursorStyle == .steadyBar)
+
+        // CSI 0 SP q must also restore the applied profile cursor style after a program changes it.
+        view.feed(text: "\u{1b}[2 q")
+        #expect(view.terminalStateSnapshot().cursorStyle == .steadyBlock)
+        view.feed(text: "\u{1b}[0 q")
+        #expect(view.terminalStateSnapshot().cursorStyle == .steadyBar)
+    }
+}
