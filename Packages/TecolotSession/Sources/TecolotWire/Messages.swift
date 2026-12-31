@@ -170,7 +170,7 @@ extension WireReader {
 
     mutating func lineRanges() throws(WireError) -> [WireLineRange] {
         try array { reader throws(WireError) in
-            WireLineRange(start: try reader.varint(), count: try reader.count())
+            WireLineRange(start: try reader.line(), count: try reader.count())
         }
     }
 
@@ -983,9 +983,9 @@ public struct SearchResultMessage: WireMessage, Hashable {
 
     public init(from reader: inout WireReader) throws(WireError) {
         found = try reader.bool()
-        line = try reader.varint()
+        line = try reader.line()
         column = try reader.count(limit: 65_535)
-        endLine = try reader.varint()
+        endLine = try reader.line()
         endColumn = try reader.count(limit: 65_535)
         problem = try reader.string(limit: 4096)
     }
@@ -1040,7 +1040,7 @@ public struct PromptResultMessage: WireMessage, Hashable {
 
     public init(from reader: inout WireReader) throws(WireError) {
         found = try reader.bool()
-        line = try reader.varint()
+        line = try reader.line()
     }
 
     public func encode(to writer: inout WireWriter) {
@@ -1186,12 +1186,12 @@ public struct FrameMessage: WireMessage, Hashable {
         snapshotSequence = try reader.varint()
         buffer = try reader.buffer()
         epoch = try reader.varint()
-        firstLine = try reader.varint()
-        endLine = try reader.varint()
-        viewTop = try reader.varint()
+        firstLine = try reader.line()
+        endLine = try reader.line()
+        viewTop = try reader.line()
         columns = try reader.count(limit: 65_535)
         rows = try reader.count(limit: 65_535)
-        let cursorLine = try reader.varint()
+        let cursorLine = try reader.line()
         let cursorColumn = try reader.count(limit: 65_535)
         let cursorFlags = try reader.u8()
         let cursorStyle = try reader.u8()
@@ -1543,7 +1543,7 @@ public struct WireKittyState: Hashable, Sendable {
                 token: try reader.varint(), placementID: try reader.varint32(), kittyID: try reader.varint32(),
                 sourceX: try reader.count(limit: 1 << 20), sourceY: try reader.count(limit: 1 << 20),
                 sourceWidth: try reader.count(limit: 1 << 20), sourceHeight: try reader.count(limit: 1 << 20),
-                line: try reader.svarint(), column: Int(try reader.svarint()),
+                line: try reader.signedLine(), column: Int(try reader.svarint()),
                 columns: try reader.count(limit: 1 << 16), rows: try reader.count(limit: 1 << 16),
                 pixelOffsetX: Int(try reader.svarint()), pixelOffsetY: Int(try reader.svarint()),
                 zIndex: Int32(truncatingIfNeeded: try reader.svarint()), isVirtual: try reader.bool(),

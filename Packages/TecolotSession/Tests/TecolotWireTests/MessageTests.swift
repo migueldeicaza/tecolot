@@ -494,6 +494,91 @@ struct MessageTests {
         #expect(cells.prefix(3).map(\.content) == [.ascii(0x72), .ascii(0x6f), .ascii(0x77)])
     }
 
+    /// Encodes `message` and decodes it again, as the client does.
+    private func decoded<M: WireMessage>(_ message: M) throws -> M {
+        var writer = WireWriter()
+        message.encode(to: &writer)
+        var reader = WireReader(writer.bytes)
+        return try M(from: &reader)
+    }
+
+    private func frame(
+        firstLine: UInt64 = 0,
+        endLine: UInt64 = 0,
+        viewTop: UInt64 = 0,
+        cursorLine: UInt64 = 0,
+        rowLine: UInt64 = 0,
+        kittyLine: Int64 = 0
+    ) -> FrameMessage {
+        FrameMessage(
+            sequence: 1, snapshotSequence: 1, buffer: .normal, epoch: 0,
+            firstLine: firstLine, endLine: endLine, viewTop: viewTop, columns: 10, rows: 5,
+            cursor: WireCursor(line: cursorLine, column: 0, visible: true, blink: false, style: 0),
+            changedRows: [WireRowRecord(line: rowLine, payload: Self.sampleRow.payload)],
+            kitty: WireKittyState(generation: 1, placements: [
+                WireKittyPlacement(
+                    token: 1, placementID: 1, kittyID: 1,
+                    sourceX: 0, sourceY: 0, sourceWidth: 1, sourceHeight: 1,
+                    line: kittyLine, column: 0, columns: 1, rows: 1,
+                    pixelOffsetX: 0, pixelOffsetY: 0, zIndex: 0, isVirtual: false, insertionOrder: 1
+                )
+            ])
+        )
+    }
+
+    /// The client adds and subtracts these numbers, and converts them to
+    /// `Int`. A helper must not be able to make that overflow.
+    @Test(arguments: [WireReader.maximumLine + 1, UInt64(Int64.max), UInt64.max])
+    func lineNumbersAboveTheLimitThrow(line: UInt64) {
+        let frames = [
+            frame(firstLine: line), frame(endLine: line), frame(viewTop: line),
+            frame(cursorLine: line), frame(rowLine: line)
+        ]
+        for message in frames {
+            #expect(throws: WireError.invalidValue("line number")) { try decoded(message) }
+        }
+        let range = [WireLineRange(start: line, count: 1)]
+        for message in [
+            RowsMessage(
+                snapshotSequence: 1, buffer: .normal, epoch: 0, final: true,
+                records: [WireRowRecord(line: line, payload: [])]
+            ),
+            RowsMessage(snapshotSequence: 1, buffer: .normal, epoch: 0, final: true, confirmed: range),
+            RowsMessage(snapshotSequence: 1, buffer: .normal, epoch: 0, final: true, unavailable: range)
+        ] {
+            #expect(throws: WireError.invalidValue("line number")) { try decoded(message) }
+        }
+        for message in [SearchResultMessage(found: true, line: line), SearchResultMessage(found: true, endLine: line)] {
+            #expect(throws: WireError.invalidValue("line number")) { try decoded(message) }
+        }
+        #expect(throws: WireError.invalidValue("line number")) {
+            try decoded(PromptResultMessage(found: true, line: line))
+        }
+    }
+
+    @Test(arguments: [
+        Int64(WireReader.maximumLine) + 1, -Int64(WireReader.maximumLine) - 1, Int64.max, Int64.min
+    ])
+    func kittyLinesOutsideTheLimitThrow(line: Int64) {
+        #expect(throws: WireError.invalidValue("line number")) { try decoded(frame(kittyLine: line)) }
+    }
+
+    @Test func lineNumbersAtTheLimitDecode() throws {
+        let limit = WireReader.maximumLine
+        // An image that starts above the first line has a negative line.
+        for kittyLine in [Int64(limit), -Int64(limit), -3] {
+            let message = frame(
+                firstLine: limit, endLine: limit, viewTop: limit, cursorLine: limit,
+                rowLine: limit, kittyLine: kittyLine
+            )
+            #expect(try decoded(message) == message)
+        }
+        let result = SearchResultMessage(found: true, line: limit, endLine: limit)
+        #expect(try decoded(result) == result)
+        let prompt = PromptResultMessage(found: true, line: limit)
+        #expect(try decoded(prompt) == prompt)
+    }
+
     @Test func sessionInfoCandidatesCompatibilityAndBounds() throws {
         // Older helper (no trailing bytes): decodes with empty candidates.
         var oldWriter = WireWriter()

@@ -670,7 +670,7 @@ public struct WireRowRecord: Hashable, Sendable {
     }
 
     init(from reader: inout WireReader) throws(WireError) {
-        line = try reader.varint()
+        line = try reader.line()
         version = try reader.u64()
         payload = try reader.blob(limit: 4 * 1024 * 1024)
     }

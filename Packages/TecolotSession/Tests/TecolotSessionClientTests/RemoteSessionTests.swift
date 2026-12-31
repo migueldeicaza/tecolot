@@ -976,6 +976,49 @@ struct RemoteSessionTests {
         }
     }
 
+    /// Such a frame made the line arithmetic of the client overflow, which
+    /// stopped the app.
+    @Test(arguments: [(UInt64.max, UInt64.max), (UInt64(0), UInt64.max)])
+    func frameWithHugeLineNumbersReportsErrorAndKeepsSessionConnected(first: UInt64, end: UInt64) async throws {
+        let (helper, _, session) = try fakeHelper { _, _ in }
+        defer {
+            session.close()
+            helper.close()
+        }
+        let log = EventLog()
+        session.onEvent = {
+            log.add($0)
+        }
+        try await eventually("attached") {
+            session.state.connected
+        }
+        func frame(sequence: UInt64, first: UInt64, end: UInt64) -> FrameMessage {
+            FrameMessage(
+                sequence: sequence, snapshotSequence: sequence, buffer: .normal, epoch: 1,
+                firstLine: first, endLine: end, viewTop: 0, columns: 40, rows: 10,
+                cursor: WireCursor(line: 0, column: 0, visible: true, blink: false, style: 0)
+            )
+        }
+        helper.send(frame(sequence: 1, first: first, end: end))
+        try await eventually("bad frame error") {
+            log.events.withLock { events in
+                events.contains { event in
+                    if case .error(let message) = event {
+                        return message.failedKind == .frame
+                    }
+                    return false
+                }
+            }
+        }
+        #expect(session.state.connected)
+        #expect(session.state.endLine == 0)
+
+        helper.send(frame(sequence: 2, first: 0, end: 10))
+        try await eventually("subsequent valid frame applied") {
+            session.state.endLine == 10
+        }
+    }
+
     @Test func badImageRowReportsErrorAcksFrameAndKeepsSessionConnected() async throws {
         let (helper, received, session) = try fakeHelper { _, _ in }
         defer {

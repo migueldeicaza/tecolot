@@ -146,6 +146,10 @@ struct RemoteRowSnapshotTests {
         var outside = good
         outside.savedRows[1].line = 5
         #expect(throws: (any Error).self) { try RemoteRowSnapshot.decode(outside.encode()) }
+        // Line numbers that the arithmetic of the view cannot hold.
+        var huge = good
+        huge.endLine = Int64.max
+        #expect(throws: (any Error).self) { try RemoteRowSnapshot.decode(huge.encode()) }
         // A payload that is not a row.
         var bad = good
         bad.savedRows[0].payload = [0xff, 0xff, 0xff, 0xff, 0xff]
