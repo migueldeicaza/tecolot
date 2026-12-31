@@ -23,7 +23,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/migueldeicaza/SwiftTerm",
-            revision: "4f6daccd1c63da27deac354d112472d3299627a1"
+            revision: "043e14b989fa7dad7e65e31912165bbcc64cf7f5"
         ),
     ],
     targets: [
