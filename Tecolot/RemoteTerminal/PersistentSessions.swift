@@ -97,8 +97,12 @@ enum PersistentSessions {
             scrollback: profile.scrollbackLines ?? 100_000,
             termName: profile.termName,
             cursorStyle: cursorStyleIndex(profile.cursorStyle),
-            featureReport: TerminalFeatureReporting.featureString,
+            featureReport: TerminalFeatureReporting.featureString(
+                linkOsc8: profile.linkOsc8,
+                reportSixel: profile.reportSixel
+            ),
             screenChecksumReports: profile.screenChecksumReports,
+            reportSixel: profile.reportSixel,
             labels: ["profile": profile.name, "profileID": profile.id.uuidString],
             kittyGraphicsStorageLimit: kitty.storageLimitBytesPerScreen,
             kittyGraphicsLocalMedia: kitty.localMediaPolicy.rawValue,
@@ -191,7 +195,12 @@ extension PersistentSessions {
         parentEnvironment: [String: String] = ProcessInfo.processInfo.environment
     ) -> RemoteSessionLaunch {
         let allowed = Set(["COLORTERM", "TERM_FEATURES", "LANG"])
-        var environment = TerminalEnvironment.base(parentEnvironment: parentEnvironment, termName: "xterm-256color")
+        var environment = TerminalEnvironment.base(
+            parentEnvironment: parentEnvironment,
+            termName: "xterm-256color",
+            linkOsc8: profile.linkOsc8,
+            reportSixel: profile.reportSixel
+        )
             .filter {
                 allowed.contains(String($0.prefix {
                     $0 != "="
@@ -208,8 +217,12 @@ extension PersistentSessions {
             scrollback: profile.scrollbackLines ?? 100_000,
             termName: "xterm-256color",
             cursorStyle: cursorStyleIndex(profile.cursorStyle),
-            featureReport: TerminalFeatureReporting.featureString,
+            featureReport: TerminalFeatureReporting.featureString(
+                linkOsc8: profile.linkOsc8,
+                reportSixel: profile.reportSixel
+            ),
             screenChecksumReports: profile.screenChecksumReports,
+            reportSixel: profile.reportSixel,
             labels: ["profile": profile.name, "profileID": profile.id.uuidString, "destination": destination],
             kittyGraphicsStorageLimit: kitty.storageLimitBytesPerScreen,
             // Keep the existing file policy for SSH sessions.

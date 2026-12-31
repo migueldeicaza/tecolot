@@ -69,6 +69,8 @@ public struct SessionLaunch: Codable, Hashable, Sendable {
     public var featureReport: String?
     /// Nil disables screen checksum reports for launches saved by older versions.
     public var screenChecksumReports: Bool?
+    /// Nil disables Sixel reporting in DA1 for launches saved by older versions.
+    public var reportSixel: Bool?
     public var theme: SessionTheme?
     /// Free-form values for the session browser (profile name, and so on).
     public var labels: [String: String]
@@ -111,6 +113,7 @@ public struct SessionLaunch: Codable, Hashable, Sendable {
         cursorStyle: UInt8 = 0,
         featureReport: String? = nil,
         screenChecksumReports: Bool? = nil,
+        reportSixel: Bool? = nil,
         theme: SessionTheme? = nil,
         labels: [String: String] = [:],
         kittyGraphicsStorageLimit: UInt32? = nil,
@@ -137,6 +140,7 @@ public struct SessionLaunch: Codable, Hashable, Sendable {
         self.cursorStyle = cursorStyle
         self.featureReport = featureReport
         self.screenChecksumReports = screenChecksumReports
+        self.reportSixel = reportSixel
         self.theme = theme
         self.labels = labels
         self.kittyGraphicsStorageLimit = kittyGraphicsStorageLimit

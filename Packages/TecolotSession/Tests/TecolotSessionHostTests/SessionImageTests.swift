@@ -326,6 +326,103 @@ struct SessionImageTests {
         }
         client.channel.close()
     }
+
+    @Test func sessionHostHonorsReportSixelFlagAndForwardsKittyPixelGeometry() async throws {
+        let defaultHost = makeHost(columns: 40, rows: 10)
+        #expect(defaultHost.terminal.options.enableSixelReported == false)
+
+        let enabledLaunch = SessionLaunch(
+            executable: "/bin/sh",
+            environment: [],
+            columns: 40,
+            rows: 10,
+            reportSixel: true
+        )
+        let enabledHost = SessionHost(id: "sixel-on", launch: enabledLaunch)
+        #expect(enabledHost.terminal.options.enableSixelReported == true)
+
+        let client = try TestClient(host: defaultHost, size: Self.size)
+        _ = try await client.wait("screen") {
+            $0.lastFrame != nil
+        }
+
+        // Send a native-size 15x25 Kitty image (omitting c= and r=) over 10x20 cells.
+        let pixels = [UInt8](repeating: 255, count: 15 * 25 * 4)
+        let encoded = Data(pixels).base64EncodedString()
+        defaultHost.inject("\u{1b}_Ga=T,f=32,s=15,v=25,i=9,p=1,C=1,q=2;\(encoded)\u{1b}\\")
+
+        var state: WireKittyState?
+        _ = try await client.wait("native kitty placement") { client in
+            state = client.state.withLock {
+                $0.frames.compactMap(\.kitty).last
+            }
+            return state?.placements.contains { $0.kittyID == 9 } == true
+        }
+        let kittyState = try #require(state)
+        #expect(kittyState.cellWidth == 10)
+        #expect(kittyState.cellHeight == 20)
+        let placement = try #require(kittyState.placements.first { $0.kittyID == 9 })
+        #expect(placement.columns == 2)
+        #expect(placement.rows == 2)
+        #expect(placement.pixelWidth == 15)
+        #expect(placement.pixelHeight == 25)
+        client.channel.close()
+    }
+
+    @Test func cellSizeChangeUpdatesKittyGeometryForAllAttachedClients() async throws {
+        let host = makeHost(columns: 40, rows: 10)
+        // The newest interactive client becomes sizeOwner, so attach observer first
+        // and owner second.
+        let observer = try TestClient(host: host, size: Self.size)
+        _ = try await observer.wait("observer screen") {
+            $0.lastFrame != nil
+        }
+        let owner = try TestClient(host: host, size: Self.size)
+        _ = try await owner.wait("owner screen") {
+            $0.lastFrame != nil
+        }
+
+        // Send a 40x40 native-size Kitty image over 10x20 cells -> 4 cols x 2 rows.
+        let pixels = [UInt8](repeating: 255, count: 40 * 40 * 4)
+        let encoded = Data(pixels).base64EncodedString()
+        host.inject("\u{1b}_Ga=T,f=32,s=40,v=40,i=11,p=1,C=1,q=2;\(encoded)\u{1b}\\")
+
+        for client in [owner, observer] {
+            _ = try await client.wait("initial kitty geometry") { client in
+                client.state.withLock {
+                    guard let state = $0.frames.compactMap(\.kitty).last,
+                          let placement = state.placements.first(where: { $0.kittyID == 11 })
+                    else {
+                        return false
+                    }
+                    return state.cellWidth == 10 && state.cellHeight == 20 &&
+                        placement.columns == 4 && placement.rows == 2
+                }
+            }
+        }
+
+        // Change only cell size to 20x40 (same 40x10 grid) -> 2 cols x 1 row.
+        owner.channel.send(ResizeMessage(
+            size: WireGridSize(columns: 40, rows: 10, cellWidth: 20, cellHeight: 40)
+        ))
+
+        for client in [owner, observer] {
+            _ = try await client.wait("updated kitty geometry after cell-only resize") { client in
+                client.state.withLock {
+                    guard let state = $0.frames.compactMap(\.kitty).last,
+                          let placement = state.placements.first(where: { $0.kittyID == 11 })
+                    else {
+                        return false
+                    }
+                    return state.cellWidth == 20 && state.cellHeight == 40 &&
+                        placement.columns == 2 && placement.rows == 1
+                }
+            }
+        }
+
+        observer.channel.close()
+        owner.channel.close()
+    }
 }
 
 /// The helper encodes keys with SwiftTerm's host input API. The app's key

@@ -70,6 +70,7 @@ public struct RemoteSessionLaunch: Codable, Hashable, Sendable {
     public var cursorStyle: UInt8
     public var featureReport: String?
     public var screenChecksumReports: Bool?
+    public var reportSixel: Bool?
     public var theme: SessionTheme?
     public var labels: [String: String]
     public var kittyGraphicsStorageLimit: UInt32?
@@ -110,6 +111,7 @@ public struct RemoteSessionLaunch: Codable, Hashable, Sendable {
         cursorStyle: UInt8 = 0,
         featureReport: String? = nil,
         screenChecksumReports: Bool? = nil,
+        reportSixel: Bool? = nil,
         theme: SessionTheme? = nil,
         labels: [String: String] = [:],
         kittyGraphicsStorageLimit: UInt32? = nil,
@@ -136,6 +138,7 @@ public struct RemoteSessionLaunch: Codable, Hashable, Sendable {
         self.cursorStyle = cursorStyle
         self.featureReport = featureReport
         self.screenChecksumReports = screenChecksumReports
+        self.reportSixel = reportSixel
         self.theme = theme
         self.labels = labels
         self.kittyGraphicsStorageLimit = kittyGraphicsStorageLimit
@@ -221,6 +224,7 @@ public struct RemoteSessionLaunch: Codable, Hashable, Sendable {
             cursorStyle: cursorStyle,
             featureReport: featureReport,
             screenChecksumReports: screenChecksumReports,
+            reportSixel: reportSixel,
             theme: theme,
             labels: labels,
             kittyGraphicsStorageLimit: kittyGraphicsStorageLimit,

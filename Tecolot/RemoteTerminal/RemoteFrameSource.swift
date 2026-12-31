@@ -222,11 +222,12 @@ final class RemoteFrameSource: TerminalExternalFrameSource {
             return nil
         }
         let size = NSSize(width: CGFloat(slice.width) / displayScale, height: CGFloat(slice.height) / displayScale)
+        // The exact size, not whole points: an odd number of device pixels is
+        // half a point on Retina, and rounding it makes the renderer scale the image.
         let image = TerminalExternalImage(
             image: NSImage(cgImage: cropped, size: size),
             column: slice.column,
-            width: Int(size.width),
-            height: Int(size.height.rounded())
+            size: size
         )
         if slices.count > 2048 {
             slices.removeAll()
@@ -306,6 +307,7 @@ final class RemoteFrameSource: TerminalExternalFrameSource {
                     rows: placement.rows
                 ),
                 pixelOffsetX: placement.pixelOffsetX, pixelOffsetY: placement.pixelOffsetY,
+                pixelWidth: placement.pixelWidth, pixelHeight: placement.pixelHeight,
                 zIndex: placement.zIndex, isVirtual: placement.isVirtual, insertionOrder: placement.insertionOrder
             )
         }
@@ -313,7 +315,9 @@ final class RemoteFrameSource: TerminalExternalFrameSource {
         return KittyGraphicsRenderSnapshot(
             storageGeneration: kitty.generation &* 4099 &+ UInt64(images.count),
             imagesById: images,
-            placements: placements
+            placements: placements,
+            cellWidth: kitty.cellWidth,
+            cellHeight: kitty.cellHeight
         )
     }
 

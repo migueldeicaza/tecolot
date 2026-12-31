@@ -236,6 +236,7 @@ public final class SessionHost: @unchecked Sendable {
         options.cursorStyle = WireMapping.cursorStyle(launch.cursorStyle)
         options.featureReport = launch.featureReport
         options.enableRectangularAreaChecksum = launch.screenChecksumReports ?? false
+        options.enableSixelReported = launch.reportSixel ?? false
         if let limit = launch.kittyGraphicsStorageLimit {
             // Only the host that runs the shell can select its trusted directory.
             let media = KittyGraphicsConfiguration.LocalMediaPolicy(rawValue: launch.kittyGraphicsLocalMedia ?? 0)
@@ -1052,23 +1053,32 @@ public final class SessionHost: @unchecked Sendable {
             }
         }
         let scale = sizeOwner?.scale ?? 0
+        var cellSizeChanged = false
         events.withLock {
+            let previousCellSize = $0.cellSize
             $0.windowSize = (columns, rows, size.cellWidth, size.cellHeight)
             if size.cellWidth > 0 {
+                if size.cellHeight > 0 {
+                    cellSizeChanged =
+                        previousCellSize?.width != size.cellWidth ||
+                        previousCellSize?.height != size.cellHeight
+                }
                 $0.cellSize = (size.cellWidth, size.cellHeight)
             }
             if scale > 0 {
                 $0.scale = Double(scale) / 100
             }
         }
-        if changed {
+        if changed || cellSizeChanged {
             var window = makeWindowSize()
             process.updateWindowSize(&window)
             for client in attachedClients {
                 client.needsFrame = true
             }
             signal()
-            onGridChange?(columns, rows)
+            if changed {
+                onGridChange?(columns, rows)
+            }
         }
     }
 
@@ -1508,6 +1518,7 @@ public final class SessionHost: @unchecked Sendable {
                     line: placement.isVirtual ? 0 : line, column: geometry.column,
                     columns: geometry.columns, rows: geometry.rows,
                     pixelOffsetX: placement.pixelOffsetX, pixelOffsetY: placement.pixelOffsetY,
+                    pixelWidth: placement.pixelWidth, pixelHeight: placement.pixelHeight,
                     zIndex: placement.zIndex, isVirtual: placement.isVirtual,
                     insertionOrder: placement.insertionOrder
                 )
@@ -1528,7 +1539,10 @@ public final class SessionHost: @unchecked Sendable {
         }
         return WireKittyState(
             generation: placements.isEmpty ? 0 : kitty.storageGeneration,
-            images: images, placements: placements
+            images: images,
+            placements: placements,
+            cellWidth: placements.isEmpty ? 0 : kitty.cellWidth,
+            cellHeight: placements.isEmpty ? 0 : kitty.cellHeight
         )
     }
 

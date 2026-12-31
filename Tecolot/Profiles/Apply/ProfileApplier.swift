@@ -40,7 +40,11 @@ public enum ProfileApplier {
         options.termName = profile.termName
         options.enableOsc8Hyperlinks = profile.linkOsc8
         options.enableRectangularAreaChecksum = profile.screenChecksumReports
-        options.featureReport = TerminalFeatureReporting.featureString(linkOsc8: profile.linkOsc8)
+        options.enableSixelReported = profile.reportSixel
+        options.featureReport = TerminalFeatureReporting.featureString(
+            linkOsc8: profile.linkOsc8,
+            reportSixel: profile.reportSixel
+        )
         // Kitty clipboard protocol, OSC 5522. The library default denies
         // both directions. The session controller serves the standard
         // clipboard and asks the user before each read or write.
@@ -247,7 +251,8 @@ public enum ProfileApplier {
         let environment = TerminalEnvironment.base(
             parentEnvironment: processEnvironment,
             termName: profile.termName,
-            linkOsc8: profile.linkOsc8
+            linkOsc8: profile.linkOsc8,
+            reportSixel: profile.reportSixel
         )
         let directory = initialDirectory ?? FileManager.default.homeDirectoryForCurrentUser.path
 
