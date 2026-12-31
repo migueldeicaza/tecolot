@@ -712,7 +712,7 @@ struct PersistentPaneTests {
         }
 
         // A red Sixel image, a green Kitty image, and a Hebrew line.
-        session.send(text: "clear; printf '\\033Pq#0;2;100;0;0#0!40~-!40~-!40~\\033\\\\'; " +
+        session.send(text: "clear; printf '\\033Pq#0;2;100;0;0#0!41~-!41~-!41~\\033\\\\'; " +
             "printf '\\033_Gi=5,f=24,s=2,v=2,a=T,q=2,c=4,r=2;AP8AAP8AAP8AAP8A\\033\\\\'; " +
             "printf '\\nשלום abc\\n'\r")
         try await wait("hebrew") {
@@ -737,9 +737,14 @@ struct PersistentPaneTests {
         }
         let slice = try #require(owner.snapshot.rows.lazy.compactMap(\.images.first).first)
         let scale = window.backingScaleFactor
-        // 40 × 18 device pixels, shown at the display's density.
-        #expect(slice.pixelWidth == 40)
-        #expect(abs(slice.size.width - 40 / scale) <= 1)
+        // 41 × 18 device pixels, shown at the display's density. The width is
+        // 20.5 points on Retina: it must not change to whole points.
+        #expect(slice.pixelWidth == 41)
+        #expect(abs(slice.size.width - 41 / scale) < 0.001)
+        let imageHeight = owner.snapshot.rows.flatMap(\.images).reduce(0) {
+            $0 + $1.size.height
+        }
+        #expect(abs(imageHeight - 18 / scale) < 0.001)
         #expect(slice.col == 0)
         // The Hebrew row is reordered: its first visual column is not column 0.
         let hebrewRow = try #require(screen(session).split(separator: "\n", omittingEmptySubsequences: false)
